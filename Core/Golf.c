@@ -63,7 +63,7 @@ static double simulate(GolfPoint start, double angle, double loft, double speed,
     if (result) record(result, p, samples, capacity);
 
     for (int tick = 1; tick < GolfCapacity && forward > 0; tick++) {
-        double remaining = 1.0 / GolfHz;
+        double remaining = 1.0 / (double)GolfHz;
         while (remaining > 0 && airborne) {
             // Resolve impacts inside a tick, then give any time left to the
             // next bounce or roll. Drag opposes the current velocity.

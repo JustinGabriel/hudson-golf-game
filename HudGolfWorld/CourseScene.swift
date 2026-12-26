@@ -1,3 +1,4 @@
+import MetalKit
 import SceneKit
 import simd
 import SwiftUI
@@ -37,7 +38,8 @@ final class BeachView: SCNView {
 
     init(beach: SCNScene) {
         super.init(frame: .zero, options: nil)
-        Island.populate(beach)
+        let textures = CourseTextures(device: device)
+        Island.populate(beach, textures: textures)
         scene = beach
         backgroundColor = .systemCyan
         isUserInteractionEnabled = false
@@ -57,7 +59,7 @@ final class BeachView: SCNView {
         buildTee()
         let material = SCNMaterial()
         material.lightingModel = .blinn
-        material.diffuse.contents = Self.golfSkin()
+        material.diffuse.contents = textures.load(Self.golfSkin(), fallback: .white)
         material.specular.contents = UIColor(white: 0.4, alpha: 1)
         material.shininess = 0.55
         ball.geometry?.firstMaterial = material
@@ -83,6 +85,7 @@ final class BeachView: SCNView {
     private static func golfSkin() -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
+        format.preferredRange = .standard
         return UIGraphicsImageRenderer(size: CGSize(width: 512, height: 256), format: format).image { image in
             let context = image.cgContext
             context.setFillColor(UIColor.white.cgColor)

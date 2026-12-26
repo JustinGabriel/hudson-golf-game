@@ -1,6 +1,31 @@
+import MetalKit
 import SceneKit
 import UIKit
 import simd
+
+// SceneKit can abort while inferring a Metal pixel format from a UIImage.
+// Upload the course images on the view's own device before the first draw.
+// A failed upload should cost only the texture, never the whole course.
+@MainActor
+struct CourseTextures {
+    private let loader: MTKTextureLoader?
+
+    init(device: MTLDevice?) {
+        loader = device.map { MTKTextureLoader(device: $0) }
+    }
+
+    func load(_ image: UIImage, fallback: UIColor) -> Any {
+        guard let loader, let bitmap = image.cgImage else { return fallback }
+        do {
+            return try loader.newTexture(cgImage: bitmap, options: [.SRGB: true, .generateMipmaps: true])
+        } catch {
+            #if DEBUG
+            print("Course texture upload failed:", error)
+            #endif
+            return fallback
+        }
+    }
+}
 
 /// Calm Beach. All distances are in metres, with the tee at the origin and the pin down -Z.
 @MainActor
@@ -9,13 +34,13 @@ enum Island {
     private static let up = V(0, 1, 0)
     private static let sun = V(-0.7, 1, 0.4)
 
-    static func populate(_ scene: SCNScene) {
+    static func populate(_ scene: SCNScene, textures: CourseTextures) {
         let root = scene.rootNode
         let sky = SCNSphere(radius: 445)
         let skyMaterial = SCNMaterial()
         skyMaterial.lightingModel = .constant
         skyMaterial.cullMode = .front
-        skyMaterial.diffuse.contents = skyTexture()
+        skyMaterial.diffuse.contents = textures.load(skyTexture(), fallback: color(0x64C8FF))
         sky.firstMaterial = skyMaterial
         let dome = SCNNode(geometry: sky)
         dome.position = SCNVector3(0, 0, -45)
@@ -41,7 +66,8 @@ enum Island {
 
         var shore = Mesh()
         landscape(&shore)
-        root.addChildNode(shore.node(name: "Calm Beach", surface: true))
+        let turf = textures.load(grassTexture(), fallback: .white)
+        root.addChildNode(shore.node(name: "Calm Beach", turf: turf))
         var scenery = Mesh(), shadows = Mesh()
         landmarks(&scenery, shadows: &shadows)
         root.addChildNode(scenery.node(name: "Island scenery"))
@@ -119,6 +145,7 @@ enum Island {
     private static func skyTexture() -> UIImage {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
+        format.preferredRange = .standard
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 4, height: 1024), format: format)
         return renderer.image { context in
             let stops = [0x2166C7, 0x3FBAFF, 0xC1F0FA, 0x3FBAFF, 0x2166C7].map { color($0).cgColor }
@@ -128,23 +155,30 @@ enum Island {
         }
     }
 
-    // A repeating grayscale detail texture. A fixed seed keeps the cut identical after replay.
+    // Keep the repeating gray detail in opaque RGBA8. Single-channel gray
+    // can require an unsupported sRGB pixel format on Simulator.
     private static func grassTexture() -> UIImage {
         let size = 512
         var seed: UInt32 = 7
         var bytes = [UInt8]()
-        bytes.reserveCapacity(size * size)
+        let rowBytes = size * 4
+        bytes.reserveCapacity(rowBytes * size)
         for y in 0..<size {
             for x in 0..<size {
                 seed = seed &* 1664525 &+ 1013904223
                 let stripe = (x + y) % size < size/2 ? 13 : 0
-                bytes.append(UInt8(217 + stripe + Int(seed >> 28)))
+                let value = UInt8(217 + stripe + Int(seed >> 28))
+                bytes.append(value)
+                bytes.append(value)
+                bytes.append(value)
+                bytes.append(255)
             }
         }
         let provider = CGDataProvider(data: Data(bytes) as CFData)!
-        let image = CGImage(width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 8,
-                            bytesPerRow: size, space: CGColorSpaceCreateDeviceGray(),
-                            bitmapInfo: CGBitmapInfo(rawValue: 0), provider: provider,
+        let image = CGImage(width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32,
+                            bytesPerRow: rowBytes, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                            provider: provider,
                             decode: nil, shouldInterpolate: true, intent: .defaultIntent)!
         return UIImage(cgImage: image)
     }
@@ -314,7 +348,8 @@ enum Island {
             }
         }
 
-        func node(name: String, surface: Bool = false, unlit: Bool = false) -> SCNNode {
+        func node(name: String, turf: Any? = nil, unlit: Bool = false) -> SCNNode {
+            let surface = turf != nil
             var sources = [SCNGeometrySource(vertices: vertices), SCNGeometrySource(normals: normals)]
             if surface {
                 let uv = vertices.map { CGPoint(x: CGFloat($0.x / 10), y: CGFloat($0.z / 10)) }
@@ -323,14 +358,13 @@ enum Island {
             let colors = batches.keys.sorted()
             let elements = colors.map { SCNGeometryElement(indices: batches[$0]!, primitiveType: .triangles) }
             let geometry = SCNGeometry(sources: sources, elements: elements)
-            let grass = surface ? grassTexture() : nil
             geometry.materials = colors.map { tint in
                 let m = SCNMaterial()
                 m.diffuse.contents = color(tint)
                 m.lightingModel = surface || unlit ? .constant : .lambert
                 m.isDoubleSided = true
-                if let grass, [fairway, green, rough, collar, fringe].contains(tint) {
-                    m.multiply.contents = grass
+                if let turf, [fairway, green, rough, collar, fringe].contains(tint) {
+                    m.multiply.contents = turf
                     m.multiply.wrapS = .repeat
                     m.multiply.wrapT = .repeat
                     m.multiply.mipFilter = .linear
