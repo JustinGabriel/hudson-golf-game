@@ -1,0 +1,312 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		7D4552000000000000000001 /* HudGolfWorldApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4551000000000000000001 /* HudGolfWorldApp.swift */; };
+		7D4552000000000000000002 /* HoleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4551000000000000000002 /* HoleView.swift */; };
+		7D4552000000000000000003 /* Game.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4551000000000000000003 /* Game.swift */; };
+		7D4552000000000000000004 /* CourseScene.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4551000000000000000004 /* CourseScene.swift */; };
+		7D4552000000000000000005 /* Island.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4551000000000000000005 /* Island.swift */; };
+		7D4552000000000000000006 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7D4551000000000000000006 /* Assets.xcassets */; };
+		7D455200000000000000000A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 7D455100000000000000000A /* PrivacyInfo.xcprivacy */; };
+		7D4552000000000000000007 /* Golf.c in Sources */ = {isa = PBXBuildFile; fileRef = 7D4551000000000000000007 /* Golf.c */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		7D4551000000000000000001 /* HudGolfWorldApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HudGolfWorldApp.swift; sourceTree = "<group>"; };
+		7D4551000000000000000002 /* HoleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoleView.swift; sourceTree = "<group>"; };
+		7D4551000000000000000003 /* Game.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Game.swift; sourceTree = "<group>"; };
+		7D4551000000000000000004 /* CourseScene.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CourseScene.swift; sourceTree = "<group>"; };
+		7D4551000000000000000005 /* Island.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Island.swift; sourceTree = "<group>"; };
+		7D4551000000000000000006 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		7D455100000000000000000A /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		7D4551000000000000000007 /* Golf.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = Golf.c; sourceTree = "<group>"; };
+		7D4551000000000000000008 /* Golf.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = Golf.h; sourceTree = "<group>"; };
+		7D4551000000000000000009 /* HudGolfWorld.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HudGolfWorld.app; sourceTree = BUILT_PRODUCTS_DIR; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		7D4553000000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		7D4554000000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				7D4554000000000000000002 /* HudGolfWorld */,
+				7D4554000000000000000003 /* Core */,
+				7D4554000000000000000004 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		7D4554000000000000000002 /* HudGolfWorld */ = {
+			isa = PBXGroup;
+			children = (
+				7D4551000000000000000001 /* HudGolfWorldApp.swift */,
+				7D4551000000000000000002 /* HoleView.swift */,
+				7D4551000000000000000003 /* Game.swift */,
+				7D4551000000000000000004 /* CourseScene.swift */,
+				7D4551000000000000000005 /* Island.swift */,
+				7D4551000000000000000006 /* Assets.xcassets */,
+				7D455100000000000000000A /* PrivacyInfo.xcprivacy */,
+			);
+			path = HudGolfWorld;
+			sourceTree = "<group>";
+		};
+		7D4554000000000000000003 /* Core */ = {
+			isa = PBXGroup;
+			children = (
+				7D4551000000000000000007 /* Golf.c */,
+				7D4551000000000000000008 /* Golf.h */,
+			);
+			path = Core;
+			sourceTree = "<group>";
+		};
+		7D4554000000000000000004 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				7D4551000000000000000009 /* HudGolfWorld.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		7D4555000000000000000001 /* HudGolfWorld */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 7D4558000000000000000002 /* Build configuration list for PBXNativeTarget "HudGolfWorld" */;
+			buildPhases = (
+				7D4553000000000000000002 /* Sources */,
+				7D4553000000000000000001 /* Frameworks */,
+				7D4553000000000000000003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = HudGolfWorld;
+			productName = HudGolfWorld;
+			productReference = 7D4551000000000000000009 /* HudGolfWorld.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		7D4556000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					7D4555000000000000000001 = {
+						CreatedOnToolsVersion = 16.0;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 7D4558000000000000000001 /* Build configuration list for PBXProject "HudGolfWorld" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 7D4554000000000000000001;
+			productRefGroup = 7D4554000000000000000004 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				7D4555000000000000000001 /* HudGolfWorld */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		7D4553000000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7D4552000000000000000006 /* Assets.xcassets in Resources */,
+				7D455200000000000000000A /* PrivacyInfo.xcprivacy in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		7D4553000000000000000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7D4552000000000000000001 /* HudGolfWorldApp.swift in Sources */,
+				7D4552000000000000000002 /* HoleView.swift in Sources */,
+				7D4552000000000000000003 /* Game.swift in Sources */,
+				7D4552000000000000000004 /* CourseScene.swift in Sources */,
+				7D4552000000000000000005 /* Island.swift in Sources */,
+				7D4552000000000000000007 /* Golf.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		7D4557000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				ONLY_ACTIVE_ARCH = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			};
+			name = Debug;
+		};
+		7D4557000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		7D4557000000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Hud Golf World";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.justingabriel.HudGolfWorld;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = Core/Golf.h;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		7D4557000000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Hud Golf World";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = UIInterfaceOrientationPortrait;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.justingabriel.HudGolfWorld;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_OBJC_BRIDGING_HEADER = Core/Golf.h;
+				SWIFT_STRICT_CONCURRENCY = minimal;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		7D4558000000000000000001 /* Build configuration list for PBXProject "HudGolfWorld" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7D4557000000000000000001 /* Debug */,
+				7D4557000000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		7D4558000000000000000002 /* Build configuration list for PBXNativeTarget "HudGolfWorld" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7D4557000000000000000003 /* Debug */,
+				7D4557000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 7D4556000000000000000001 /* Project object */;
+}
