@@ -8,12 +8,15 @@ import UIKit
 struct CourseView: UIViewRepresentable {
     var start: GolfPoint
     var aim: Aim
-    var pull: Double
+    var hole: Hole
+    var wind: Wind
+    var aiming: Bool
+    var pulling: Bool
     var flight: Shot?
     var elapsed: Double
     var reduced: Bool
 
-    func makeUIView(context: Context) -> BeachView { BeachView(beach: SCNScene()) }
+    func makeUIView(context: Context) -> BeachView { BeachView(beach: SCNScene(), hole: hole) }
     func updateUIView(_ view: BeachView, context: Context) {
         view.renderFrame(self)
     }
@@ -36,10 +39,13 @@ final class BeachView: SCNView {
     private var streak: [SCNNode] = []
     private var lastGuide: [Double] = []
 
-    init(beach: SCNScene) {
+    private var line: [SCNNode] = []
+    private var landing = GolfPoint.tee
+
+    init(beach: SCNScene, hole: Hole) {
         super.init(frame: .zero, options: nil)
         let textures = CourseTextures(device: device)
-        Island.populate(beach, textures: textures)
+        Island.populate(beach, textures: textures, hole: hole)
         scene = beach
         backgroundColor = .systemCyan
         isUserInteractionEnabled = false
@@ -57,6 +63,8 @@ final class BeachView: SCNView {
         pointOfView = lens
         buildPin(in: beach)
         buildTee()
+        teeMarkers.position = hole.tee.vector()
+        line = puttSegments(in: beach)
         let material = SCNMaterial()
         material.lightingModel = .blinn
         material.diffuse.contents = textures.load(Self.golfSkin(), fallback: .white)
@@ -132,7 +140,7 @@ final class BeachView: SCNView {
     private func buildPin(in beach: SCNScene) {
         let cup = SCNNode(geometry: SCNCylinder(radius: 0.16, height: 0.006))
         cup.geometry?.firstMaterial = Self.flat(UIColor(white: 0.085, alpha: 1))
-        cup.position = GolfPoint.pin.vector()
+        cup.position = GolfPoint.pin.vector(lift: 0.005)
         beach.rootNode.addChildNode(cup)
         let rim = SCNNode(geometry: SCNTorus(ringRadius: 0.16, pipeRadius: 0.012))
         rim.geometry?.firstMaterial = Self.flat(.white)
@@ -164,35 +172,91 @@ final class BeachView: SCNView {
         }
     }
 
-    private func updateGuide(_ state: CourseView, rig: Rig) {
+    // The core and its soft outer glow share the same segment transforms.
+    private func puttSegments(in scene: SCNScene) -> [SCNNode] {
+        let core = SCNCylinder(radius: 1, height: 1)
+        core.radialSegmentCount = 8
+        core.firstMaterial = Self.flat(.white)
+        let bloom = SCNCylinder(radius: 3.6, height: 1)
+        bloom.radialSegmentCount = 8
+        let mint = Self.flat(UIColor(red: 0.05, green: 1, blue: 0.95, alpha: 1))
+        mint.blendMode = .add
+        mint.writesToDepthBuffer = false
+        mint.transparency = 0.46
+        bloom.firstMaterial = mint
+        return (0..<36).map { _ in
+            let piece = SCNNode(geometry: core)
+            piece.addChildNode(SCNNode(geometry: bloom))
+            piece.isHidden = true
+            scene.rootNode.addChildNode(piece)
+            return piece
+        }
+    }
+
+    private func tracePutt(_ preview: Shot, hole: Hole) {
+        let count = min(line.count, preview.points.count - 1)
+        let radius = Float(min(0.018, 0.005 + preview.points[0].toCup * 0.0016))
+        func sample(_ n: Int) -> SIMD3<Float> {
+            let p = preview.points[n * (preview.points.count - 1) / count]
+            let y = Float(golf_height(hole.code, p.x, p.z))
+            return SIMD3(Float(p.x), y + radius * 1.55, Float(p.z))
+        }
+        for (i, piece) in line.enumerated() where i < count {
+            let a = sample(i), b = sample(i + 1)
+            let length = simd_length(b - a)
+            guard length > 0.0001 else { continue }
+            piece.simdPosition = (a + b) / 2
+            piece.simdScale = SIMD3(radius, length + radius * 0.45, radius)
+            piece.simdOrientation = simd_quatf(from: SIMD3(0,1,0), to: (b - a) / length)
+            piece.isHidden = false
+        }
+    }
+
+    private func hideGuide() {
+        lastGuide.removeAll()
+        guide.forEach { $0.isHidden = true }
+        line.forEach { $0.isHidden = true }
+        marker.isHidden = true
+    }
+
+    private func updateGuide(_ state: CourseView, rig: inout Rig) {
         let p = state.start
-        let key = [p.x, p.z, state.aim.turn, state.aim.adjustment, state.pull]
-        guard lastGuide != key else { return }
+        let key = [p.x, p.z, state.aim.turn, state.aim.adjustment, state.wind.heading,
+                   Double(state.wind.mph), state.aiming ? 1.0 : 0.0, state.pulling ? 1.0 : 0.0]
+        if key == lastGuide {
+            if state.aiming { rig = .aerial(landing, heading: p.bearing) }
+            return
+        }
+        hideGuide()
         lastGuide = key
-        let preview = Shot(start: p, aim: state.aim, pull: state.pull, needle: 0)
-        let finish = preview.points[preview.points.count - 1]
-        let radius = max(0.12, min(1.65, p.distance(to: finish) * 0.025))
-        marker.position = finish.vector(lift: 0.03)
-        marker.scale = SCNVector3(Float(radius), Float(radius), Float(radius))
-        marker.geometry?.firstMaterial?.diffuse.contents = preview.water ? UIColor.systemOrange : UIColor.white
-        marker.isHidden = preview.holed
-        // Space samples by travel rather than by time to avoid a cluster at rest.
-        let length = p.distance(to: finish)
-        let count = min(guide.count, max(3, Int(6 + sqrt(length) * 3)))
-        var index = 0
-        for (i, dot) in guide.enumerated() {
-            dot.isHidden = i >= count
-            guard i < count else { continue }
-            let fraction = Double(i+1) / Double(count+1)
-            let target = length * (p.putt ? fraction : pow(fraction, 1.45))
-            while index < preview.points.count-1 && p.distance(to: preview.points[index]) < target {
-                index += 1
-            }
-            let point = preview.points[index]
-            dot.position = point.vector(lift: 0.035)
-            let size = Float(max(0.009, rig.eye.distance(to: point) * 0.0033))
-            dot.scale = SCNVector3(size, size, size)
-            dot.opacity = 0.88
+        guard p.putt || !state.pulling else { return }
+        let preview = Shot(start: p, aim: state.aim, pull: 1, needle: 0,
+                           hole: state.hole, wind: state.wind, guide: true)
+        if p.putt {
+            tracePutt(preview, hole: state.hole)
+            return
+        }
+        landing = preview.landing
+        landing.y = golf_height(state.hole.code, landing.x, landing.z)
+        if state.aiming {
+            rig = .aerial(landing, heading: p.bearing)
+            marker.position = landing.vector(lift: 0.09)
+            marker.scale = SCNVector3(1.45, 1.45, 1.45)
+            marker.geometry?.firstMaterial?.diffuse.contents = preview.water ? UIColor.systemOrange : UIColor.white
+            marker.isHidden = false
+        }
+        // Show only the launch direction at address. Overhead dots trace
+        // the approach to first contact and the run-out of the reference shot.
+        let end = state.aiming ? preview.points.count - 1 : max(1, Int(preview.result.landing) / 6)
+        let count = state.aiming ? guide.count : 10
+        for (i, dot) in guide.prefix(count).enumerated() {
+            let point = preview.points[(i+1) * end / count]
+            dot.position = point.vector(lift: 0.06)
+            let size = state.aiming ? Float(i == count-1 ? 0.44 : 0.18)
+                                    : Float(max(0.018, rig.eye.distance(to: point) * 0.004))
+            dot.scale = SCNVector3(size,size,size)
+            dot.opacity = 0.9
+            dot.isHidden = false
         }
     }
 
@@ -200,17 +264,20 @@ final class BeachView: SCNView {
         SCNTransaction.begin()
         SCNTransaction.disableActions = true
         defer { SCNTransaction.commit() }
-        let rig: Rig
+        var rig: Rig
         var p: GolfPoint
         var visible = true
+        var sink = 0.0
         if let shot = state.flight {
             let time = state.elapsed
             p = shot.position(time)
             rig = Rig.flight(shot, elapsed: time, reduced: state.reduced)
             if !lastGuide.isEmpty {
-                lastGuide.removeAll()
-                guide.forEach { $0.isHidden = true }
-                marker.isHidden = true
+                hideGuide()
+            }
+            if shot.holed {
+                let remaining = Double(shot.points.count - 1) - shot.simulationTime(time) * Double(GolfHz)
+                sink = unit(1 - remaining / Double(GolfCaptureTicks))
             }
             visible = time <= shot.duration || (!shot.water && !shot.holed)
             if shot.water && time > shot.duration + 0.82 { p = shot.result.rest; visible = true }
@@ -232,14 +299,12 @@ final class BeachView: SCNView {
             streak.forEach { $0.isHidden = true }
             if p.toCup == 0 {
                 visible = false
-                marker.isHidden = true
-                guide.forEach { $0.isHidden = true }
-                lastGuide.removeAll()
+                hideGuide()
             } else {
-                updateGuide(state, rig: rig)
+                updateGuide(state, rig: &rig)
             }
         }
-        teeMarkers.isHidden = p.distance(to: .tee) > 7
+        teeMarkers.isHidden = p.distance(to: state.hole.tee) > 7
         lens.position = rig.eye.vector()
         let yaw = simd_quatf(angle: -Float(rig.heading), axis: SIMD3(0, 1, 0))
         let tilt = simd_quatf(angle: -Float(rig.pitch), axis: SIMD3(1, 0, 0))
@@ -248,12 +313,13 @@ final class BeachView: SCNView {
         let radius = Float(min(0.155, max(0.035, rig.eye.distance(to: p) * 0.027)))
         ball.isHidden = !visible
         ball.scale = SCNVector3(radius, radius, radius)
-        ball.position = p.vector(lift: Double(radius))
-        shade.isHidden = !visible
+        ball.position = p.vector(lift: Double(radius) * (1 - 2 * sink * sink))
+        shade.isHidden = !visible || sink > 0
         shade.scale = SCNVector3(radius * 1.15, 1, radius)
-        shade.position = SCNVector3(Float(p.x) + radius * 0.42, 0.008, Float(p.z) - radius * 0.22)
-        shade.opacity = CGFloat(0.48 / (1 + p.y * 0.4))
-        stick.isHidden = p.toCup < 2.3
+        let ground = golf_height(state.hole.code, p.x, p.z)
+        shade.position = SCNVector3(Float(p.x) + radius * 0.42, Float(ground) + 0.008, Float(p.z) - radius * 0.22)
+        shade.opacity = CGFloat(0.48 / (1 + max(0, p.y - ground) * 0.4))
+        stick.isHidden = p.toCup < 2.3 || state.start.putt
         let scale = Float(max(1, rig.eye.toCup / 32))
         stick.scale = SCNVector3(scale,scale,scale)
         stick.eulerAngles.y = -Float(rig.heading)
