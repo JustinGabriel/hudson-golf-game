@@ -4,7 +4,9 @@ A single-player golf game for iPhone and iPad. Courses, art and saved games live
 
 ## Play a round
 
-Choose **Play golf**, a destination, then **3**, **6** or **9** holes. The short loop plays holes 1–3, the six-hole round adds 4–6, and the full course adds 7–9. Every trio includes one par 3, one par 4 and one par 5, for round pars of 12, 24 and 36. Finish any length to open the next destination. Each destination and length has its own best score.
+Choose **Play golf**, tap anywhere on **Hawaii**, then choose **3**, **6** or **9** holes and **Tee off**. Tap a locked destination to preview its holes and see which round to finish first.
+
+The short loop plays holes 1–3, the six-hole round adds 4–6, and the full course adds 7–9. Every trio includes one par 3, one par 4 and one par 5, for round pars of 12, 24 and 36. Finish any length to open the next destination. Each destination and length has its own best score.
 
 | Order | Destination | Course | Scenery |
 | --- | --- | --- | --- |
@@ -29,6 +31,8 @@ Choose **Play golf**, a destination, then **3**, **6** or **9** holes. The short
 4. For a physical device, select the app target, open **Signing & Capabilities**, choose your development team, and use a unique bundle identifier if needed. Keep the identifier stable across updates to retain local progress.
 
 ## Verify
+
+With the **HudGolfWorld** scheme and an iPhone or iPad simulator selected, choose **Product → Test**. The UI tests tap several parts of the Hawaii card, preview the locked worlds, select round lengths, start play, save, resume and check both outfits. They use an isolated Debug profile. The test report includes a home-screen screenshot for checking the lettering.
 
 Run `./Tests/run.sh` with a C99 compiler and Swift 5.9+ on macOS or Linux. The script compiles the C simulation and Swift game model, exercises all 12 round configurations, tests green reads and the camera, and parses the iOS sources. For a full build against the iOS SDK without signing, run this on a Mac.
 

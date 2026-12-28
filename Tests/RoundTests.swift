@@ -4,6 +4,7 @@ import Foundation
 enum RoundTests {
     static func main() throws {
         controls()
+        try selectionAndRecovery()
         try playTour()
         try sampling()
         greenGuides()
@@ -39,6 +40,52 @@ enum RoundTests {
         print("Controls passed: continuous needle, power, aim, cancellation and yards")
     }
 
+    static func selectionAndRecovery() throws {
+        let key = "menu-test-\(UUID())"
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        var tour = Tour.restore(defaults)
+        precondition(!tour.canResume && tour.canPlay(.beach))
+        for length in Round.lengths {
+            precondition(tour.start(.beach, length: length))
+            tour.record(drive(87))
+            let ball = tour.round.ball, wind = tour.round.wind
+            for world in World.allCases.dropFirst() {
+                precondition(!tour.canPlay(world))
+                precondition(!tour.start(world, length: length))
+            }
+            precondition(!tour.start(.beach, length: 0))
+            tour.save(defaults)
+            tour = Tour.restore(defaults)
+            precondition(tour.round.world == .beach && tour.round.length == length)
+            precondition(tour.canResume && tour.round.ball.distance(to: ball) == 0)
+            precondition(tour.round.strokes == 1 && tour.round.wind == wind)
+        }
+
+        // Bad indices previously reached World.holes[index] on the scorecard.
+        let data = try JSONEncoder().encode(tour)
+        var saved = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        var round = saved["round"] as! [String: Any]
+        saved["unlocked"] = 0
+        defaults.set(try JSONSerialization.data(withJSONObject: saved), forKey: "tour.v1")
+        let corrected = Tour.restore(defaults)
+        precondition(corrected.canPlay(.beach) && corrected.canResume)
+        saved["unlocked"] = 2
+        saved["records"] = ["0-3": 13]
+        for finished in [true, false] {
+            round["finished"] = finished
+            round["scores"] = finished ? [] : Array(repeating: 4, count: 9)
+            saved["round"] = round
+            defaults.set(try JSONSerialization.data(withJSONObject: saved), forKey: "tour.v1")
+            var recovered = Tour.restore(defaults)
+            precondition(!recovered.canResume && recovered.best(.beach, 3) == 13)
+            precondition(recovered.start(.forest, length: 6))
+            precondition(!recovered.start(.crater, length: 6))
+            precondition(recovered.round.hole.name == "River Bend")
+        }
+        print("Selection passed: fresh profile, locked worlds, save protection and recovery")
+    }
+
     // Aim at the next fairway bend, then use the green read for putts.
     static func playShot(_ round: Round, wind: Wind) -> Shot {
         let p = round.ball, hole = round.hole
@@ -71,6 +118,7 @@ enum RoundTests {
         var codes = Set<Int32>()
         for world in World.allCases {
             precondition(tour.unlocked == world.rawValue + 1)
+            precondition(tour.canPlay(world))
             for length in [3, 6, 9] {
                 tour.start(world, length: length)
                 precondition(tour.canResume && tour.round.world == world && tour.round.length == length)
@@ -100,6 +148,7 @@ enum RoundTests {
                     tour.advance()
                 }
                 precondition(!tour.canResume && tour.unlocked == min(4, world.rawValue + 2))
+                if let next = tour.next { precondition(tour.canPlay(next)) }
                 precondition(tour.best(world, length) == tour.round.total)
             }
         }

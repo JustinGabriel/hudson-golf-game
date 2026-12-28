@@ -1,5 +1,20 @@
 import Foundation
 
+extension UserDefaults {
+    // UI tests exercise real save/continue without touching a player's round.
+    static let golfProfile: UserDefaults = {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-testGolfMenu") {
+            let domain = "HudGolfWorld.MenuTests"
+            let isolated = UserDefaults(suiteName: domain)!
+            isolated.removePersistentDomain(forName: domain)
+            return isolated
+        }
+        #endif
+        return .standard
+    }()
+}
+
 func yards(_ meters: Double) -> String {
     let yd = meters / 0.9144
     return String(format: yd < 10 ? "%.1f yd" : "%.0f yd", yd)
@@ -198,6 +213,7 @@ struct Shot {
 }
 
 struct Round: Codable {
+    static let lengths = [3, 6, 9]
     let world: World
     let length: Int
     private(set) var scores: [Int] = []
@@ -217,6 +233,15 @@ struct Round: Codable {
     var hole: Hole { Hole(world: world, index: finished ? scores.count - 1 : scores.count) }
     var complete: Bool { finished && scores.count == length }
     var total: Int { scores.reduce(0,+) }
+    // A save may decode but still point outside the course's list of holes.
+    var isPlayableSave: Bool {
+        guard Self.lengths.contains(length), scores.count <= length,
+              finished ? (!scores.isEmpty && scores.last == strokes) : scores.count < length,
+              scores.allSatisfy({ $0 > 0 && $0 < Int.max / 10 }),
+              strokes >= 0, strokes < Int.max / 10, (0...10).contains(wind.mph),
+              wind.heading.isFinite, x.isFinite, z.isFinite else { return false }
+        return golf_surface(hole.code, ball) != GolfWater
+    }
     var ball: GolfPoint { GolfPoint(x: x, y: golf_height(hole.code,x,z), z: z) }
     var title: String {
         if strokes == 1 { return "Hole in one!" }
@@ -267,9 +292,16 @@ struct Tour: Codable {
     private(set) var beachBest: Int?
     var canResume: Bool { started && !round.complete }
     var next: World? { World(rawValue: round.world.rawValue + 1) }
+    func canPlay(_ world: World) -> Bool { world.rawValue < unlocked }
 
-    static func restore(_ defaults: UserDefaults = .standard) -> Tour {
-        if let data = defaults.data(forKey: "tour.v1"), let tour = try? JSONDecoder().decode(Self.self, from: data) {
+    static func restore(_ defaults: UserDefaults = .golfProfile) -> Tour {
+        if let data = defaults.data(forKey: "tour.v1"), var tour = try? JSONDecoder().decode(Self.self, from: data) {
+            tour.unlocked = min(World.allCases.count, max(1, tour.unlocked))
+            if !tour.round.isPlayableSave || !tour.canPlay(tour.round.world) {
+                // Discard only the invalid round. Keep unlocks and personal bests.
+                tour.round = Round()
+                tour.started = false
+            }
             return tour
         }
         struct Legacy: Decodable { let x,z: Double; let strokes: Int; let best: Int?; let finished: Bool }
@@ -277,23 +309,26 @@ struct Tour: Codable {
         if let data = defaults.data(forKey: "calmBeach.v1"), let old = try? JSONDecoder().decode(Legacy.self, from: data) {
             tour.beachBest = old.best
             if !old.finished && old.strokes > 0 {
-                tour.started = true
                 tour.round.resumeBeach(x: old.x, z: old.z, strokes: old.strokes)
+                tour.started = tour.round.isPlayableSave
+                if !tour.started { tour.round = Round() }
             }
         }
         return tour
     }
 
-    func save(_ defaults: UserDefaults = .standard) {
+    func save(_ defaults: UserDefaults = .golfProfile) {
         if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: "tour.v1") }
     }
 
     func best(_ world: World, _ length: Int) -> Int? { records["\(world.rawValue)-\(length)"] }
 
-    mutating func start(_ world: World, length: Int) {
-        guard world.rawValue < unlocked, [3,6,9].contains(length) else { return }
+    @discardableResult
+    mutating func start(_ world: World, length: Int) -> Bool {
+        guard canPlay(world), Round.lengths.contains(length) else { return false }
         round = Round(world: world, length: length)
         started = true
+        return true
     }
 
     mutating func record(_ shot: Shot) {

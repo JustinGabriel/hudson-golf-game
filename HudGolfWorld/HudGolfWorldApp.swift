@@ -5,6 +5,7 @@ struct HudGolfWorldApp: App {
     var body: some Scene {
         WindowGroup {
             Clubhouse()
+                .defaultAppStorage(.golfProfile)
                 .preferredColorScheme(.light)
                 .statusBarHidden()
                 .persistentSystemOverlays(.hidden)
@@ -39,7 +40,11 @@ struct WorldArt: View {
                 .frame(width: w, height: h, alignment: .leading)
                 .position(x: geo.size.width / 2, y: h / 2 - (h - geo.size.height) * focus)
         }
-        .clipped().accessibilityHidden(true)
+        // Clipping changes the pixels but leaves the oversized illustration's
+        // hit area intact. Only the control displaying it should receive taps.
+        .clipped()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -55,9 +60,13 @@ struct PlayButton: View {
                 .font(.system(size: 19, weight: .black)).lineLimit(1).minimumScaleFactor(0.7)
                 .foregroundStyle(primary ? deep : .white)
                 .frame(maxWidth: .infinity).frame(height: 54)
-                .background(primary ? lime : pine, in: Capsule())
-                .overlay(Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 1.5))
-                .shadow(color: deep.opacity(0.6), radius: 0, y: 4)
+                .background {
+                    Capsule().fill(primary ? lime : pine)
+                        .shadow(color: deep.opacity(0.6), radius: 0, y: 4)
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.25), lineWidth: 1.5))
+                        .allowsHitTesting(false)
+                }
+                .contentShape(Capsule())
         }
     }
 }
@@ -69,9 +78,12 @@ struct MenuPanel<Content: View>: View {
         VStack(spacing: 14, content: content)
             .padding(20)
             .frame(maxWidth: 410)
-            .background(pine, in: RoundedRectangle(cornerRadius: 30))
-            .overlay(RoundedRectangle(cornerRadius: 30).strokeBorder(.white.opacity(0.16)))
-            .shadow(color: deep.opacity(0.55), radius: 18)
+            .background {
+                RoundedRectangle(cornerRadius: 30).fill(pine)
+                    .shadow(color: deep.opacity(0.55), radius: 18)
+                    .overlay(RoundedRectangle(cornerRadius: 30).strokeBorder(.white.opacity(0.16)))
+                    .allowsHitTesting(false)
+            }
             .padding(14)
             .frame(maxWidth: .infinity)
     }
@@ -145,10 +157,12 @@ private struct Clubhouse: View {
                 if tour.canResume {
                     PlayButton(title: "Continue \(tour.round.world.name)  ·  \(tour.round.hole.index+1)/\(tour.round.length)",
                                icon: "play.fill") { page = .game }
+                        .accessibilityIdentifier("menu.continue")
                 }
                 PlayButton(title: tour.canResume ? "Choose world" : "Play golf",
                            icon: tour.canResume ? "globe.americas.fill" : "play.fill",
                            primary: !tour.canResume) { page = .worlds }
+                    .accessibilityIdentifier("menu.worlds")
                 HStack(spacing: 10) {
                     shortcut("My golfer", icon: "tshirt.fill", page: .golfer)
                     shortcut("How to play", icon: "questionmark.circle.fill", page: .instructions)
@@ -166,6 +180,7 @@ private struct Clubhouse: View {
             Label(title, systemImage: icon)
                 .lineLimit(1).minimumScaleFactor(0.72).font(.subheadline.bold())
                 .frame(maxWidth: .infinity, minHeight: 46).background(deep.opacity(0.9), in: Capsule())
+                .contentShape(Capsule())
         }
     }
 
@@ -174,7 +189,8 @@ private struct Clubhouse: View {
             Button { page = back } label: {
                 Image(systemName: "chevron.left").frame(width: 46, height: 46)
                     .background(.white.opacity(0.12), in: Circle())
-            }.accessibilityLabel("Back")
+                    .contentShape(Rectangle())
+            }.accessibilityLabel("Back").accessibilityIdentifier("menu.back")
             Text(title).font(.title.bold()).lineLimit(1).minimumScaleFactor(0.7)
             Spacer()
         }.font(.title3.bold())
@@ -190,7 +206,7 @@ private struct Clubhouse: View {
                     }
                 }
             }
-            Text("Finish any round to open the next world.")
+            Text(tour.unlocked < World.allCases.count ? "Tap a world to play or take a peek." : "All worlds unlocked!")
                 .font(.subheadline.bold()).foregroundStyle(lime).multilineTextAlignment(.center)
         }
         .padding(16).frame(maxWidth: 560)
@@ -198,39 +214,46 @@ private struct Clubhouse: View {
     }
 
     private func worldCard(_ world: World) -> some View {
-        let open = world.rawValue < tour.unlocked
+        let open = tour.canPlay(world)
         let previous = World(rawValue: world.rawValue - 1) ?? .beach
+        let subtitle = open ? world.course : "Finish \(previous.name) to open"
         return Button {
             length = 3
             page = .setup(world)
         } label: {
-            ZStack(alignment: .bottomLeading) {
-                WorldArt(world: world).saturation(open ? 1 : 0.65)
-                LinearGradient(colors: [.clear, deep.opacity(0.9)], startPoint: .top, endPoint: .bottom)
-                HStack {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Label("WORLD  0\(world.rawValue + 1)", systemImage: world.symbol)
-                            .font(.caption.bold()).foregroundStyle(open ? lime : gold)
-                        Text(world.name).font(.system(size: 29, weight: .black))
-                        Text(open ? world.course : "Finish \(previous.name) to open")
-                            .font(.subheadline.bold())
-                    }
-                    Spacer()
-                    Image(systemName: open ? "play.fill" : "lock.fill")
-                        .font(.title3.bold()).foregroundStyle(open ? deep : .white)
-                        .frame(width: 46, height: 46).background(open ? lime : deep, in: Circle())
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label("WORLD  0\(world.rawValue + 1)", systemImage: world.symbol)
+                        .font(.caption.bold()).foregroundStyle(open ? lime : gold)
+                    Text(world.name).font(.system(size: 29, weight: .black))
+                    Text(subtitle).font(.subheadline.bold())
                 }
-                .shadow(color: deep, radius: 4, y: 2).padding(18)
+                .lineLimit(1).minimumScaleFactor(0.7)
+                Spacer(minLength: 4)
+                Image(systemName: open ? "play.fill" : "lock.fill")
+                    .font(.title3.bold()).foregroundStyle(open ? deep : .white)
+                    .frame(width: 46, height: 46).background(open ? lime : deep, in: Circle())
             }
-            .frame(height: 148)
+            .padding(18)
+            .frame(maxWidth: .infinity, minHeight: 148, maxHeight: 148, alignment: .bottomLeading)
+            .background {
+                WorldArt(world: world).saturation(open ? 1 : 0.65)
+                    .overlay(LinearGradient(colors: [.clear, deep.opacity(0.65), deep.opacity(0.96)],
+                                            startPoint: .top, endPoint: .bottom))
+                    .allowsHitTesting(false)
+            }
             .clipShape(RoundedRectangle(cornerRadius: 24))
-            .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(.white.opacity(0.22)))
+            .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(.white.opacity(0.22)).allowsHitTesting(false))
+            .contentShape(Rectangle())
         }
-        .disabled(!open)
+        .accessibilityLabel("\(world.name), \(subtitle)")
+        .accessibilityHint(open ? "Choose a round" : "Preview this locked world")
+        .accessibilityIdentifier("world.\(world.rawValue)")
     }
 
     private func setup(_ world: World) -> some View {
-        VStack(spacing: 12) {
+        let open = tour.canPlay(world)
+        return VStack(spacing: 12) {
             heading(world.name, back: .worlds)
             ScrollView {
                 VStack(spacing: 14) {
@@ -240,9 +263,9 @@ private struct Clubhouse: View {
                                 .background(deep.opacity(0.9), in: Capsule()).padding(10)
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 24))
-                    Text("How many holes?").font(.title2.bold())
+                    Text(open ? "How many holes?" : "Course preview").font(.title2.bold())
                     HStack(spacing: 10) {
-                        ForEach([3, 6, 9], id: \.self) { option in
+                        ForEach(Round.lengths, id: \.self) { option in
                             Button { length = option } label: {
                                 VStack(spacing: 0) {
                                     Text("\(option)").font(.system(size: 32, weight: .black))
@@ -251,7 +274,9 @@ private struct Clubhouse: View {
                                 .frame(maxWidth: .infinity, minHeight: 76)
                                 .foregroundStyle(length == option ? deep : .white)
                                 .background(length == option ? lime : pine, in: RoundedRectangle(cornerRadius: 20))
+                                .contentShape(Rectangle())
                             }
+                            .accessibilityIdentifier("length.\(option)")
                             .accessibilityAddTraits(length == option ? .isSelected : [])
                         }
                     }
@@ -276,22 +301,31 @@ private struct Clubhouse: View {
                     }
                 }.padding(.bottom, 12)
             }
-            PlayButton(title: "Tee off", icon: "flag.fill") {
-                if tour.canResume { replace = true } else { start(world) }
+            if open {
+                PlayButton(title: "Tee off", icon: "flag.fill") {
+                    if tour.canResume { replace = true } else { start(world) }
+                }
+                .accessibilityIdentifier("round.start")
+            } else if let previous = World(rawValue: world.rawValue - 1) {
+                Label("Finish a round in \(previous.name) to unlock \(world.name).", systemImage: "lock.fill")
+                    .multilineTextAlignment(.center).font(.headline).foregroundStyle(gold)
+                PlayButton(title: "Back to worlds", icon: "arrow.left") { page = .worlds }
+                    .accessibilityIdentifier("round.preview.back")
             }
-            .alert("Start a new round?", isPresented: $replace) {
-                Button("Keep playing", role: .cancel) { page = .game }
-                Button("Start new round", role: .destructive) { start(world) }
-            } message: {
-                Text("This replaces your round in \(tour.round.world.name). You keep your worlds and best scores.")
-            }
+        }
+        .id(world)
+        .alert("Start a new round?", isPresented: $replace) {
+            Button("Cancel", role: .cancel) {}
+            Button("Start new round", role: .destructive) { start(world) }
+        } message: {
+            Text("This replaces your round in \(tour.round.world.name). You keep your worlds and best scores.")
         }
         .padding(18).frame(maxWidth: 510)
         .frame(maxWidth: .infinity).background(deep.ignoresSafeArea())
     }
 
     private func start(_ world: World) {
-        tour.start(world, length: length)
+        guard tour.start(world, length: length) else { return }
         tour.save()
         page = .game
     }

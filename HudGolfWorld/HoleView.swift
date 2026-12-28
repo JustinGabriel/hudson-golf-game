@@ -266,15 +266,20 @@ struct HoleView: View {
             }
             .lineLimit(1).minimumScaleFactor(0.7)
             .padding(.leading, 9).padding(.trailing, 16).frame(height: 57)
-            .background(pine.opacity(0.95), in: Capsule())
+            .background {
+                Capsule().fill(pine.opacity(0.95))
+                    .shadow(color: deep.opacity(0.22), radius: 6, y: 4)
+            }
+            .allowsHitTesting(false)
             Button { paused = true; touch = nil } label: {
                 Image(systemName: "pause.fill").font(.system(size: 18, weight: .heavy))
                     .frame(width: 49, height: 49).background(pine, in: Circle())
+                    .contentShape(Rectangle())
             }
             .disabled(touch != nil)
             .accessibilityLabel("Pause and settings")
+            .accessibilityIdentifier("game.pause")
         }
-        .shadow(color: deep.opacity(0.22), radius: 6, y: 4)
     }
 
     private func swingPanel(compact: Bool) -> some View {
@@ -315,10 +320,12 @@ struct HoleView: View {
         }
         .padding(.horizontal, 18).padding(.vertical, compact ? 10 : 16)
         .frame(maxWidth: 405)
-        .background(LinearGradient(colors: [pine, deep], startPoint: .topLeading, endPoint: .bottomTrailing),
-                    in: RoundedRectangle(cornerRadius: 28))
+        .background {
+            RoundedRectangle(cornerRadius: 28)
+                .fill(LinearGradient(colors: [pine, deep], startPoint: .topLeading, endPoint: .bottomTrailing))
+                .shadow(color: deep.opacity(0.24), radius: 9, y: 5)
+        }
         .overlay(RoundedRectangle(cornerRadius: 28).strokeBorder(.white.opacity(0.22)))
-        .shadow(color: deep.opacity(0.24), radius: 9, y: 5)
     }
 
     private func tag(_ text: String, icon: String) -> some View {
@@ -365,9 +372,21 @@ struct HoleView: View {
                 .multilineTextAlignment(.center).font(.subheadline)
             SettingsOptions()
             PlayButton(title: "Resume", icon: "play.fill") { paused = false }
-            Button("Restart hole") { tour.restart(); resetControls() }.font(.headline).frame(minHeight: 42)
-            Button("Save & exit", action: onExit).font(.headline).frame(minHeight: 42)
+            Button {
+                tour.restart()
+                resetControls()
+            } label: {
+                Text("Restart hole").font(.headline).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+            }
+            exitButton
         }
+    }
+
+    private var exitButton: some View {
+        Button(action: onExit) {
+            Text("Save & exit").font(.headline).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("game.exit")
     }
 
     private var scorecard: some View {
@@ -418,7 +437,7 @@ struct HoleView: View {
                     tour.advance()
                     resetControls()
                 }
-                Button("Save & exit", action: onExit).font(.headline).frame(minHeight: 44)
+                exitButton
             }
         }
     }
@@ -446,7 +465,8 @@ struct SettingsOptions: View {
             }
             .padding(8).frame(maxWidth: .infinity)
             .foregroundStyle(pine).background(cream, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(stripe == striped ? lime : .clear, lineWidth: 4))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(stripe == striped ? lime : .clear, lineWidth: 4).allowsHitTesting(false))
+            .contentShape(Rectangle())
         }.accessibilityAddTraits(stripe == striped ? .isSelected : [])
     }
 }
@@ -460,7 +480,7 @@ private struct Golfer: View {
             .frame(width: width * 4, height: height)
             .offset(x: striped ? -width : 0)
             .frame(width: width, height: height, alignment: .leading)
-            .clipped().accessibilityHidden(true)
+            .clipped().allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
