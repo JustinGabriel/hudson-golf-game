@@ -106,6 +106,7 @@ private struct Clubhouse: View {
     @State private var tour = Tour.restore()
     @State private var page = Page.home
     @State private var length = 3
+    @State private var difficulty: Difficulty?
     @State private var replace = false
 
     var body: some View {
@@ -257,7 +258,7 @@ private struct Clubhouse: View {
             heading(world.name, back: .worlds)
             ScrollView {
                 VStack(spacing: 14) {
-                    WorldArt(world: world).frame(height: 152)
+                    WorldArt(world: world).frame(height: 126)
                         .overlay(alignment: .bottomLeading) {
                             Text(world.course).font(.headline).padding(10)
                                 .background(deep.opacity(0.9), in: Capsule()).padding(10)
@@ -287,6 +288,7 @@ private struct Clubhouse: View {
                             Label("Best \(best)", systemImage: "trophy.fill").foregroundStyle(gold)
                         }
                     }.font(.headline)
+                    if open { opponentPicker }
                     ForEach(0..<length, id: \.self) { i in
                         let hole = Hole(world: world, index: i)
                         HStack {
@@ -302,7 +304,7 @@ private struct Clubhouse: View {
                 }.padding(.bottom, 12)
             }
             if open {
-                PlayButton(title: "Tee off", icon: "flag.fill") {
+                PlayButton(title: difficulty.map { "Play \($0.rivalName)" } ?? "Tee off", icon: "flag.fill") {
                     if tour.canResume { replace = true } else { start(world) }
                 }
                 .accessibilityIdentifier("round.start")
@@ -325,15 +327,55 @@ private struct Clubhouse: View {
     }
 
     private func start(_ world: World) {
-        guard tour.start(world, length: length) else { return }
+        guard tour.start(world, length: length, difficulty: difficulty) else { return }
         tour.save()
         page = .game
+    }
+
+    private var opponentPicker: some View {
+        VStack(spacing: 9) {
+            Text("Play solo or challenge a rival").font(.headline)
+            HStack(spacing: 7) {
+                modeButton(nil)
+                ForEach(Difficulty.allCases, id: \.rawValue) { level in
+                    modeButton(level)
+                }
+            }
+            if let level = difficulty {
+                Text("\(level.rivalName) • \(level.style)").font(.subheadline.bold()).foregroundStyle(gold)
+                Text("Take turns. Fewest shots wins the round.").font(.caption.bold())
+            }
+        }
+        .multilineTextAlignment(.center).padding(.bottom, 8)
+    }
+
+    private func modeButton(_ level: Difficulty?) -> some View {
+        let selected = level == difficulty
+        let title = level?.name ?? "Solo"
+        return Button { difficulty = level } label: {
+            VStack(spacing: 4) {
+                if let level {
+                    Text(level.mascot).font(.title2)
+                } else {
+                    Image(systemName: "figure.golf").font(.title2)
+                }
+                Text(title).font(.system(size: 14, weight: .heavy)).lineLimit(1).minimumScaleFactor(0.72)
+            }
+            .frame(maxWidth: .infinity, minHeight: 65)
+            .foregroundStyle(selected ? deep : .white)
+            .background(selected ? lime : pine, in: RoundedRectangle(cornerRadius: 16))
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("mode.\(title)")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var instructions: some View {
         MenuPanel {
             Text("How to play").font(.largeTitle.bold())
-            tip("scope", "Drag the top of the course to aim from above. Move up or down to adjust your reach.")
+            tip("scope", "Drag up top to see the whole hole. The ring marks the first bounce. Dots show the roll.")
+            tip("figure.golf", "Tap the club to switch. Try the driver on long tees. Use the wedge in sand.")
             tip("wind", "The arrow shows which way the wind blows. Aim into it a little.")
             tip("arrow.down.circle.fill", "Pull down from the ball. A bigger swing makes the pointer faster. Slide back up to cancel.")
             tip("hand.tap.fill", "Let go in the green for a straight shot. Try Timing help in My golfer.")

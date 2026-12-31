@@ -4,10 +4,14 @@ import Foundation
 enum RoundTests {
     static func main() throws {
         controls()
+        clubsAndFinishes()
+        RivalTests.run()
         try selectionAndRecovery()
+        try migratePoolLies()
         try playTour()
         try sampling()
         greenGuides()
+        courseMaps()
         camera()
     }
 
@@ -38,6 +42,48 @@ enum RoundTests {
         precondition(lengths[0] > lengths[1] && lengths[1] > lengths[2])
         precondition(yards(0.9144) == "1.0 yd" && yards(90) == "98 yd")
         print("Controls passed: continuous needle, power, aim, cancellation and yards")
+    }
+
+    static func clubsAndFinishes() {
+        for world in World.allCases {
+            for index in world.holes.indices {
+                let hole = Hole(world: world, index: index)
+                let tee = hole.tee
+                let trap = golf_hazard(hole.code, 0)
+                let sand = GolfPoint(x: trap.x, y: 0, z: trap.z)
+                let green = GolfPoint(x: 0, y: golf_height(hole.code, 0, -88), z: -88)
+                let fairway = GolfPoint(x: 0, y: 0, z: tee.z - 5)
+                func available(_ p: GolfPoint) -> Set<Club> {
+                    Set(Club.allCases.filter { $0.available(at: p, hole: hole) })
+                }
+                precondition(available(tee) == (hole.par == 3 ? [.iron, .wedge] : [.driver, .iron, .wedge]))
+                precondition(available(fairway) == [.iron, .wedge])
+                precondition(available(sand) == [.wedge] && available(green) == [.putter])
+                func carry(_ club: Club) -> Double {
+                    let shot = Shot(start: tee, aim: Aim(), pull: 1, needle: 0, hole: hole, club: club)
+                    precondition(shot.club == club)
+                    return shot.landing.distance(to: tee)
+                }
+                let iron = carry(.iron)
+                precondition(iron > carry(.wedge))
+                if hole.par > 3 { precondition(carry(.driver) > iron) }
+                // A stale choice must never allow a drive from a bunker or green.
+                for p in [sand, green, fairway] {
+                    let shot = Shot(start: p, aim: Aim(), pull: 0.6, needle: 0, hole: hole, club: .driver)
+                    precondition(shot.club == Club.recommended(at: p, hole: hole))
+                }
+            }
+        }
+        for par in 3...5 {
+            precondition(Finish(strokes: 1, par: par) == .ace)
+            precondition(Finish(strokes: par - 1, par: par) == .birdie)
+            precondition(Finish(strokes: par, par: par) == .par)
+            precondition(Finish(strokes: par + 1, par: par) == .complete)
+        }
+        precondition(Finish(strokes: 2, par: 4) == .eagle && Finish(strokes: 3, par: 5) == .eagle)
+        precondition(Finish(strokes: 2, par: 5) == .albatross)
+        precondition(Set(Finish.allCases.map(\.title)).count == Finish.allCases.count)
+        print("Clubs and finishes passed: choices, carry, fallback, ace precedence and scoring tiers")
     }
 
     static func selectionAndRecovery() throws {
@@ -84,6 +130,46 @@ enum RoundTests {
             precondition(recovered.round.hole.name == "River Bend")
         }
         print("Selection passed: fresh profile, locked worlds, save protection and recovery")
+    }
+
+    static func migratePoolLies() throws {
+        let key = "pool-test-\(UUID())"
+        let defaults = UserDefaults(suiteName: key)!
+        defer { defaults.removePersistentDomain(forName: key) }
+        var original = Tour()
+        original.start(.beach, length: 9)
+        let data = try JSONEncoder().encode(original)
+        var saved = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        var round = saved["round"] as! [String: Any]
+        saved["unlocked"] = 4
+        round["strokes"] = 2
+        var pools = 0
+        for world in World.allCases {
+            for index in world.holes.indices {
+                let hole = Hole(world: world, index: index)
+                round["world"] = world.rawValue
+                round["scores"] = Array(repeating: 4, count: index)
+                for i in 0..<golf_hazard_count(hole.code) {
+                    let h = golf_hazard(hole.code, i)
+                    guard h.surface == GolfWater else { continue }
+                    round["x"] = h.x
+                    round["z"] = h.z
+                    saved["round"] = round
+                    defaults.set(try JSONSerialization.data(withJSONObject: saved), forKey: "tour.v1")
+                    let restored = Tour.restore(defaults)
+                    let ball = restored.round.ball
+                    precondition(restored.canResume && restored.round.hole == hole && restored.round.opponent == nil)
+                    precondition(restored.round.strokes == 2 && restored.round.total == 4 * index)
+                    precondition(restored.round.wind == original.round.wind && restored.unlocked == 4)
+                    precondition(ball.z == h.z && golf_surface(hole.code, ball) == GolfFairway)
+                    restored.save(defaults)
+                    precondition(Tour.restore(defaults).round.ball.distance(to: ball) == 0)
+                    pools += 1
+                }
+            }
+        }
+        precondition(pools >= 36)
+        print("Migration passed: old saves over \(pools) new pools retain scores, wind and progress")
     }
 
     // Aim at the next fairway bend, then use the green read for putts.
@@ -226,6 +312,11 @@ enum RoundTests {
                     let p = GolfPoint(x: x, y: golf_height(hole.code, x, z), z: z)
                     let line = Shot(start: p, aim: Aim(), pull: 1, needle: 0, hole: hole, guide: true)
                     precondition(line.holed && line.slowWindow == nil)
+                    checkPuttScale(.address(p), p)
+                    for reduced in [false, true] {
+                        let t = line.duration * 0.5
+                        checkPuttScale(.flight(line, elapsed: t, reduced: reduced), line.position(t))
+                    }
                     for point in line.points.dropLast(Int(GolfCaptureTicks)) {
                         precondition(abs(point.y - golf_height(hole.code, point.x, point.z)) < 1e-6)
                     }
@@ -233,20 +324,103 @@ enum RoundTests {
                 }
             }
         }
-        print("Green guides passed: \(samples) lies across all 36 greens")
+        print("Green guides and projected cup-to-ball ratios passed: \(samples) lies across all 36 greens")
+    }
+
+    static func checkPuttScale(_ rig: Rig, _ p: GolfPoint) {
+        let radius = rig.ballRadius(p, putting: true)
+        let center = GolfPoint(x: p.x, y: p.y + radius, z: p.z)
+        // Compare widths after perspective division at the lifted ball center,
+        // not the ground contact point. Use the simulation's 0.16 m cup radius.
+        let cupWidth = 2 * 0.16 / project(rig, .pin).depth
+        let ballWidth = 2 * radius / project(rig, center).depth
+        precondition(abs(cupWidth / ballWidth - 2.53) < 0.01, "Putt scale drift at \(p.toCup) m")
+    }
+
+    static func courseMaps() {
+        let sizes = [CGSize(width: 320, height: 548), CGSize(width: 390, height: 770),
+                     CGSize(width: 768, height: 1004), CGSize(width: 1194, height: 790)]
+        var checked = 0
+        for world in World.allCases {
+            for index in world.holes.indices {
+                let hole = Hole(world: world, index: index)
+                // Sweep both shorelines at the actual terrain mesh spacing,
+                // including the rounded ends behind the tee and the green.
+                var outline: [GolfPoint] = [hole.tee, .pin]
+                for z in stride(from: GolfPoint.pin.z - 29, through: hole.tee.z + 29, by: 0.25) {
+                    let dz = max(0, GolfPoint.pin.z - z, z - hole.tee.z)
+                    let width = golf_width(hole.code, z) + 5
+                    let dx = sqrt(max(0, width * width - dz * dz))
+                    let x = golf_axis(hole.code, z)
+                    outline.append(GolfPoint(x: x - dx, y: 0, z: z))
+                    outline.append(GolfPoint(x: x + dx, y: 0, z: z))
+                }
+                // Both extremes of the aim range plus a recovery from behind the pin.
+                let back = GolfPoint(x: 0, y: 0, z: -109)
+                for (start, turn) in [(hole.tee, -0.55), (hole.tee, 0), (hole.tee, 0.55), (back, 0.45)] {
+                    let wind = Wind(mph: 10, heading: turn < 0 ? -.pi/2 : .pi/2)
+                    let shot = Shot(start: start, aim: Aim(turn: turn, adjustment: 0.25), pull: 1,
+                                    needle: 0, hole: hole, wind: wind, guide: true)
+                    for size in sizes {
+                        let map = CourseMap(hole: hole, shot: shot, size: size)
+                        let w = map.window
+                        precondition(w.minX >= 20 && w.maxX <= size.width - 64)
+                        precondition(w.minY >= 120 && w.maxY <= size.height - 130)
+                        let bounds = w.insetBy(dx: -0.5, dy: -0.5)
+                        func check(_ p: GolfPoint) {
+                            let pixel = map.point(p)
+                            precondition(bounds.contains(pixel), "Map clipped \(hole) at \(pixel), window \(w)")
+                        }
+                        outline.forEach(check)
+                        shot.points.forEach(check)
+                        for p in [hole.tee, .pin, start, shot.landing, shot.points.last!] {
+                            let pixel = map.point(p)
+                            // The map draws the forecast's ground footprint.
+                            let lens = project(map.rig, GolfPoint(x: p.x, y: 0, z: p.z))
+                            let x = size.width/2 + lens.side * size.height/2
+                            let y = size.height/2 - lens.up * size.height/2
+                            precondition(hypot(pixel.x - x, pixel.y - y) < 0.01)
+                        }
+                        let tee = map.point(hole.tee), flag = map.point(.pin)
+                        precondition(size.width > size.height ? tee.x < flag.x : flag.y < tee.y)
+                        checked += 1
+                    }
+                }
+            }
+        }
+        print("Course maps passed: \(checked) camera fits with safe margins, shoreline and shot forecasts")
     }
 
     static func camera() {
         let tee = GolfPoint.tee
         let green = drive(87).result.rest
         for shot in [drive(90), drive(91), drive(92)] {
-            checkView(.aerial(shot.landing, heading: 0), shot.landing, reduced: false)
+            let map = CourseMap(hole: Hole(), shot: shot, size: CGSize(width: 390, height: 770))
+            checkView(map.rig, shot.landing, reduced: false)
             for tick in 0...Int(shot.endTime * 60) {
                 let seconds = Double(tick) / 60
                 checkView(.flight(shot, elapsed: seconds, reduced: false), shot.position(seconds), reduced: false)
             }
         }
         var frames = 0
+        for world in World.allCases {
+            for i in world.holes.indices {
+                let hole = Hole(world: world, index: i)
+                guard hole.par > 3 else { continue }
+                for miss in [-1.0, 0, 1] {
+                    let shot = Shot(start: hole.tee, aim: Aim(turn: miss * 0.55, adjustment: 0.25),
+                                    pull: 1, needle: miss, hole: hole, wind: Wind(mph: 10, heading: miss * .pi / 2))
+                    precondition(shot.club == .driver)
+                    for reduced in [false, true] {
+                        for tick in 0...Int(shot.duration * 60) {
+                            let t = Double(tick) / 60
+                            checkView(.flight(shot, elapsed: t, reduced: reduced), shot.position(t), reduced: reduced)
+                            frames += 1
+                        }
+                    }
+                }
+            }
+        }
         for start in [tee, green, GolfPoint(x: 0, y: 0, z: -77),
                       GolfPoint(x: 8, y: 0, z: -106), GolfPoint(x: -26, y: 0, z: -78)] {
             for turn in [-0.55, 0.0, 0.55] {
@@ -269,9 +443,8 @@ enum RoundTests {
         print("Camera passed: \(frames) frames across fairway, green, sand and Reduce Motion")
     }
 
-    // Project the ball into the camera frustum. A narrow portrait phone
-    // constrains horizontal visibility more than landscape or iPad.
-    static func checkView(_ rig: Rig, _ p: GolfPoint, reduced: Bool) {
+    // Project independently of the game helpers using SceneKit's vertical field of view.
+    static func project(_ rig: Rig, _ p: GolfPoint) -> (side: Double, up: Double, depth: Double) {
         let x = p.x - rig.eye.x
         let y = p.y - rig.eye.y
         let z = p.z - rig.eye.z
@@ -280,7 +453,14 @@ enum RoundTests {
         let up = forward*sin(rig.pitch) + y*cos(rig.pitch)
         let depth = forward*cos(rig.pitch) - y*sin(rig.pitch)
         let halfHeight = depth * tan(28 * Double.pi / 180)
-        precondition(rig.eye.y > 0 && depth > 0.025 && abs(side) < halfHeight * 0.45 && abs(up) < halfHeight,
-                     "Lost ball in view (\(side/halfHeight), \(up/halfHeight)), reduced=\(reduced) position \(p)")
+        precondition(rig.eye.y > 0 && depth > 0.025)
+        return (side / halfHeight, up / halfHeight, depth)
+    }
+
+    // A narrow portrait phone constrains horizontal visibility most.
+    static func checkView(_ rig: Rig, _ p: GolfPoint, reduced: Bool) {
+        let v = project(rig, p)
+        precondition(abs(v.side) < 0.45 && abs(v.up) < 1,
+                     "Lost ball in view (\(v.side), \(v.up)), reduced=\(reduced) position \(p)")
     }
 }

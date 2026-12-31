@@ -16,6 +16,9 @@
 		7D455200000000000000000A /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 7D455100000000000000000A /* PrivacyInfo.xcprivacy */; };
 		7D4552000000000000000007 /* Golf.c in Sources */ = {isa = PBXBuildFile; fileRef = 7D4551000000000000000007 /* Golf.c */; };
 		7D455200000000000000000B /* MenuUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D455100000000000000000B /* MenuUITests.swift */; };
+		7D4552000000000000000010 /* Rival.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4551000000000000000010 /* Rival.swift */; };
+		7D4552000000000000000011 /* ShotArt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4551000000000000000011 /* ShotArt.swift */; };
+		7D4552000000000000000012 /* Strike.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D4551000000000000000012 /* Strike.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -41,6 +44,9 @@
 		7D4551000000000000000009 /* HudGolfWorld.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HudGolfWorld.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7D455100000000000000000B /* MenuUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tests/MenuUITests.swift; sourceTree = "<group>"; };
 		7D455100000000000000000C /* HudGolfWorldUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = HudGolfWorldUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		7D4551000000000000000010 /* Rival.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Rival.swift; sourceTree = "<group>"; };
+		7D4551000000000000000011 /* ShotArt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShotArt.swift; sourceTree = "<group>"; };
+		7D4551000000000000000012 /* Strike.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Strike.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -77,6 +83,9 @@
 				7D4551000000000000000002 /* HoleView.swift */,
 				7D4551000000000000000003 /* Game.swift */,
 				7D4551000000000000000004 /* CourseScene.swift */,
+				7D4551000000000000000010 /* Rival.swift */,
+				7D4551000000000000000011 /* ShotArt.swift */,
+				7D4551000000000000000012 /* Strike.swift */,
 				7D4551000000000000000005 /* Island.swift */,
 				7D4551000000000000000006 /* Assets.xcassets */,
 				7D455100000000000000000A /* PrivacyInfo.xcprivacy */,
@@ -198,6 +207,9 @@
 				7D4552000000000000000002 /* HoleView.swift in Sources */,
 				7D4552000000000000000003 /* Game.swift in Sources */,
 				7D4552000000000000000004 /* CourseScene.swift in Sources */,
+				7D4552000000000000000010 /* Rival.swift in Sources */,
+				7D4552000000000000000011 /* ShotArt.swift in Sources */,
+				7D4552000000000000000012 /* Strike.swift in Sources */,
 				7D4552000000000000000005 /* Island.swift in Sources */,
 				7D4552000000000000000007 /* Golf.c in Sources */,
 			);

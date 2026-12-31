@@ -8,5 +8,5 @@ cc -std=c99 -Wall -Wextra -Werror -pedantic Tests/PhysicsTests.c "$build/Golf.o"
 "$build/physics"
 swiftc -frontend -parse HudGolfWorld/*.swift Tests/MenuUITests.swift
 swiftc -swift-version 5 -module-cache-path "$build/cache" -import-objc-header Core/Golf.h \
-    HudGolfWorld/Game.swift Tests/RoundTests.swift "$build/Golf.o" -o "$build/round"
+    HudGolfWorld/Game.swift HudGolfWorld/Rival.swift Tests/RivalTests.swift Tests/RoundTests.swift "$build/Golf.o" -o "$build/round"
 "$build/round"

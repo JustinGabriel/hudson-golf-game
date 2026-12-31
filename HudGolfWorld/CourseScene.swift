@@ -10,8 +10,10 @@ struct CourseView: UIViewRepresentable {
     var aim: Aim
     var hole: Hole
     var wind: Wind
-    var aiming: Bool
-    var pulling: Bool
+    var club: Club
+    var map: CourseMap?
+    var pull: Double?
+    var isRival: Bool
     var flight: Shot?
     var elapsed: Double
     var reduced: Bool
@@ -33,16 +35,17 @@ final class BeachView: SCNView {
     private let ball = SCNNode(geometry: SCNSphere(radius: 1))
     private let shade = SCNNode(geometry: SCNCylinder(radius: 1, height: 0.002))
     private let stick = SCNNode()
-    private let marker = SCNNode()
+    private let strike: Strike
     private let teeMarkers = SCNNode()
     private var guide: [SCNNode] = []
     private var streak: [SCNNode] = []
     private var lastGuide: [Double] = []
 
     private var line: [SCNNode] = []
-    private var landing = GolfPoint.tee
+    private var reducedMotion: Bool?
 
     init(beach: SCNScene, hole: Hole) {
+        strike = Strike(scene: beach)
         super.init(frame: .zero, options: nil)
         let textures = CourseTextures(device: device)
         Island.populate(beach, textures: textures, hole: hole)
@@ -53,11 +56,11 @@ final class BeachView: SCNView {
         preferredFramesPerSecond = 60
         let camera = SCNCamera()
         camera.projectionDirection = .vertical
-        camera.fieldOfView = 56
+        camera.fieldOfView = CGFloat(Rig.halfFOV * 360 / .pi)
         camera.zNear = 0.025
-        camera.zFar = 750
+        camera.zFar = 1800
         lens.camera = camera
-        for node in [lens, stick, ball, shade, marker, teeMarkers] {
+        for node in [lens, stick, ball, shade, teeMarkers] {
             beach.rootNode.addChildNode(node)
         }
         pointOfView = lens
@@ -72,10 +75,8 @@ final class BeachView: SCNView {
         material.shininess = 0.55
         ball.geometry?.firstMaterial = material
         shade.geometry?.firstMaterial = Self.flat(UIColor(red: 0.04, green: 0.18, blue: 0.12, alpha: 1))
-        marker.geometry = SCNTorus(ringRadius: 1, pipeRadius: 0.07)
-        marker.geometry?.firstMaterial = Self.flat(.white)
-        guide = dots(count: 36, color: .white, scene: beach)
-        streak = dots(count: 18, color: UIColor(red: 1, green: 0.9, blue: 0.4, alpha: 1), scene: beach)
+        guide = dots(count: 10, color: .white, scene: beach)
+        streak = flightTrail(in: beach)
         isPlaying = true
     }
 
@@ -138,11 +139,11 @@ final class BeachView: SCNView {
     }
 
     private func buildPin(in beach: SCNScene) {
-        let cup = SCNNode(geometry: SCNCylinder(radius: 0.16, height: 0.006))
+        let cup = SCNNode(geometry: SCNCylinder(radius: CGFloat(Rig.cupRadius), height: 0.006))
         cup.geometry?.firstMaterial = Self.flat(UIColor(white: 0.085, alpha: 1))
         cup.position = GolfPoint.pin.vector(lift: 0.005)
         beach.rootNode.addChildNode(cup)
-        let rim = SCNNode(geometry: SCNTorus(ringRadius: 0.16, pipeRadius: 0.012))
+        let rim = SCNNode(geometry: SCNTorus(ringRadius: CGFloat(Rig.cupRadius), pipeRadius: 0.009))
         rim.geometry?.firstMaterial = Self.flat(.white)
         cup.addChildNode(rim)
         stick.position = GolfPoint.pin.vector()
@@ -169,6 +170,48 @@ final class BeachView: SCNView {
             scene.rootNode.addChildNode(node)
             node.isHidden = true
             return node
+        }
+    }
+
+    // Join successive flight samples so a fast drive leaves one continuous,
+    // tapered ribbon. The head of the trail sits just inside the moving ball.
+    private func flightTrail(in scene: SCNScene) -> [SCNNode] {
+        let segments = 18
+        return (0..<segments).map { index in
+            let tail = CGFloat(index) / CGFloat(segments)
+            let tube = SCNCylinder(radius: 1, height: 1)
+            tube.radialSegmentCount = 8
+            let light = Self.flat(UIColor(red: 1, green: 1 - tail * 0.41, blue: 0.94 - tail * 0.8, alpha: 1))
+            light.writesToDepthBuffer = false
+            light.blendMode = .add
+            tube.firstMaterial = light
+            let node = SCNNode(geometry: tube)
+            node.opacity = (1 - tail) * 0.88
+            node.isHidden = true
+            scene.rootNode.addChildNode(node)
+            return node
+        }
+    }
+
+    private func trail(for shot: Shot, at time: Double, hidden: Bool) {
+        func sample(_ t: Double) -> SIMD3<Float> {
+            let p = shot.position(t)
+            return SIMD3(Float(p.x), Float(p.y + 0.11), Float(p.z))
+        }
+        var previous = sample(time)
+        for (i, node) in streak.enumerated() {
+            let t = time - 0.014 * Double(i + 1)
+            node.isHidden = hidden || t < 0
+            guard !node.isHidden else { continue }
+            let point = sample(t)
+            let vector = point - previous
+            let length = simd_length(vector)
+            guard length > 0.0001 else { node.isHidden = true; continue }
+            let radius = Float(streak.count - i) * 0.0045
+            node.simdPosition = (point + previous) / 2
+            node.simdOrientation = simd_quatf(from: SIMD3(0,1,0), to: vector / length)
+            node.simdScale = SIMD3(radius, length + 0.002, radius)
+            previous = point
         }
     }
 
@@ -216,44 +259,29 @@ final class BeachView: SCNView {
         lastGuide.removeAll()
         guide.forEach { $0.isHidden = true }
         line.forEach { $0.isHidden = true }
-        marker.isHidden = true
     }
 
-    private func updateGuide(_ state: CourseView, rig: inout Rig) {
+    private func updateGuide(_ state: CourseView, rig: Rig) {
         let p = state.start
         let key = [p.x, p.z, state.aim.turn, state.aim.adjustment, state.wind.heading,
-                   Double(state.wind.mph), state.aiming ? 1.0 : 0.0, state.pulling ? 1.0 : 0.0]
-        if key == lastGuide {
-            if state.aiming { rig = .aerial(landing, heading: p.bearing) }
-            return
-        }
+                   Double(state.wind.mph), Double(state.club.rawValue), state.pull == nil ? 0.0 : 1.0]
+        if key == lastGuide { return }
         hideGuide()
         lastGuide = key
-        guard p.putt || !state.pulling else { return }
+        guard p.putt || state.pull == nil else { return }
         let preview = Shot(start: p, aim: state.aim, pull: 1, needle: 0,
-                           hole: state.hole, wind: state.wind, guide: true)
+                           hole: state.hole, wind: state.wind, guide: true, club: state.club)
         if p.putt {
             tracePutt(preview, hole: state.hole)
             return
         }
-        landing = preview.landing
-        landing.y = golf_height(state.hole.code, landing.x, landing.z)
-        if state.aiming {
-            rig = .aerial(landing, heading: p.bearing)
-            marker.position = landing.vector(lift: 0.09)
-            marker.scale = SCNVector3(1.45, 1.45, 1.45)
-            marker.geometry?.firstMaterial?.diffuse.contents = preview.water ? UIColor.systemOrange : UIColor.white
-            marker.isHidden = false
-        }
-        // Show only the launch direction at address. Overhead dots trace
-        // the approach to first contact and the run-out of the reference shot.
-        let end = state.aiming ? preview.points.count - 1 : max(1, Int(preview.result.landing) / 6)
-        let count = state.aiming ? guide.count : 10
-        for (i, dot) in guide.prefix(count).enumerated() {
-            let point = preview.points[(i+1) * end / count]
+        // Sample only the beginning of the arc at address. The map uses a
+        // ground projection of the full shot and never tracks pull strength.
+        let end = min(preview.points.count - 1, max(1, Int(preview.result.landing) / 6))
+        for (i, dot) in guide.enumerated() {
+            let point = preview.points[(i+1) * end / guide.count]
             dot.position = point.vector(lift: 0.06)
-            let size = state.aiming ? Float(i == count-1 ? 0.44 : 0.18)
-                                    : Float(max(0.018, rig.eye.distance(to: point) * 0.004))
+            let size = Float(max(0.018, rig.eye.distance(to: point) * 0.004))
             dot.scale = SCNVector3(size,size,size)
             dot.opacity = 0.9
             dot.isHidden = false
@@ -264,12 +292,16 @@ final class BeachView: SCNView {
         SCNTransaction.begin()
         SCNTransaction.disableActions = true
         defer { SCNTransaction.commit() }
-        var rig: Rig
+        if reducedMotion != state.reduced {
+            reducedMotion = state.reduced
+            Island.setReducedMotion(state.reduced, in: scene)
+        }
+        let rig: Rig
         var p: GolfPoint
         var visible = true
         var sink = 0.0
         if let shot = state.flight {
-            let time = state.elapsed
+            let time = max(0, state.elapsed)
             p = shot.position(time)
             rig = Rig.flight(shot, elapsed: time, reduced: state.reduced)
             if !lastGuide.isEmpty {
@@ -281,36 +313,35 @@ final class BeachView: SCNView {
             }
             visible = time <= shot.duration || (!shot.water && !shot.holed)
             if shot.water && time > shot.duration + 0.82 { p = shot.result.rest; visible = true }
-            for (i, dot) in streak.enumerated() {
-                let t = time - 0.012 * Double(i+1)
-                dot.isHidden = state.reduced || p.y < 0.33 || t < 0
-                if !dot.isHidden {
-                    let size = Float(streak.count - i) * 0.0045
-                    dot.position = shot.position(t).vector(lift: 0.12)
-                    dot.scale = SCNVector3(size, size, size)
-                    dot.opacity = CGFloat(streak.count-i) / CGFloat(streak.count) * 0.85
-                }
-            }
+            trail(for: shot, at: time, hidden: state.reduced || p.y < 0.33)
             let axis = SIMD3<Float>(-Float(cos(shot.angle)), 0, -Float(sin(shot.angle)))
             ball.simdOrientation = simd_quatf(angle: Float(shot.points[0].distance(to: p) * 10), axis: axis)
+        } else if let map = state.map {
+            rig = map.rig
+            p = state.start
+            visible = false
+            if !lastGuide.isEmpty { hideGuide() }
+            streak.forEach { $0.isHidden = true }
         } else {
             p = state.start
             rig = Rig.address(p, yaw: state.aim.turn * 0.7)
             streak.forEach { $0.isHidden = true }
-            if p.toCup == 0 {
-                visible = false
+            if p.toCup == 0 || state.isRival {
+                visible = p.toCup != 0
                 hideGuide()
             } else {
-                updateGuide(state, rig: &rig)
+                updateGuide(state, rig: rig)
             }
         }
-        teeMarkers.isHidden = p.distance(to: state.hole.tee) > 7
+        strike.update(state, visible: visible)
+        teeMarkers.isHidden = state.map != nil || p.distance(to: state.hole.tee) > 7
+        lens.camera?.zNear = state.map == nil ? 0.025 : 8
         lens.position = rig.eye.vector()
         let yaw = simd_quatf(angle: -Float(rig.heading), axis: SIMD3(0, 1, 0))
         let tilt = simd_quatf(angle: -Float(rig.pitch), axis: SIMD3(1, 0, 0))
         lens.simdOrientation = yaw * tilt
 
-        let radius = Float(min(0.155, max(0.035, rig.eye.distance(to: p) * 0.027)))
+        let radius = Float(rig.ballRadius(p, putting: state.start.putt || (state.flight == nil && p.putt)))
         ball.isHidden = !visible
         ball.scale = SCNVector3(radius, radius, radius)
         ball.position = p.vector(lift: Double(radius) * (1 - 2 * sink * sink))
@@ -319,7 +350,7 @@ final class BeachView: SCNView {
         let ground = golf_height(state.hole.code, p.x, p.z)
         shade.position = SCNVector3(Float(p.x) + radius * 0.42, Float(ground) + 0.008, Float(p.z) - radius * 0.22)
         shade.opacity = CGFloat(0.48 / (1 + max(0, p.y - ground) * 0.4))
-        stick.isHidden = p.toCup < 2.3 || state.start.putt
+        stick.isHidden = state.map != nil || p.toCup < 2.3 || state.start.putt
         let scale = Float(max(1, rig.eye.toCup / 32))
         stick.scale = SCNVector3(scale,scale,scale)
         stick.eulerAngles.y = -Float(rig.heading)

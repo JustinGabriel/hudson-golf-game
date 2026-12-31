@@ -87,6 +87,13 @@ enum Island {
             root.addChildNode(shade)
         }
 
+        let motion = SCNNode()
+        motion.name = motionName
+        root.addChildNode(motion)
+        motion.isPaused = UIAccessibility.isReduceMotionEnabled
+        movingLandmarks(motion, hole: hole)
+        reflections(motion, hole: hole)
+
         var clouds = Mesh()
         for i in 0..<19 {
             let t = Float(i) * 2.4
@@ -99,13 +106,366 @@ enum Island {
             }
         }
         let cloudBank = clouds.node(name: "Trade winds", unlit: true)
-        root.addChildNode(cloudBank)
-        let breeze = SCNAction.moveBy(x: 25, y: 0, z: 0, duration: 100)
-        breeze.timingMode = .easeInEaseOut
-        cloudBank.runAction(.repeatForever(.sequence([breeze, breeze.reversed()])))
+        motion.addChildNode(cloudBank)
+        sway(cloudBank, .moveBy(x: 38, y: 0, z: 0, duration: 46))
+    }
+
+    // MARK: - Moving scenery
+
+    // Each moving object is a single mesh or a small articulated group. SceneKit
+    // runs the actions independently of SwiftUI's shot playback clock.
+    private static let motionName = "Island motion"
+
+    static func setReducedMotion(_ reduced: Bool, in scene: SCNScene?) {
+        if let group = scene?.rootNode.childNode(withName: motionName, recursively: false),
+           group.isPaused != reduced {
+            group.isPaused = reduced
+        }
+    }
+
+    private static func sway(_ node: SCNNode, _ action: SCNAction) {
+        action.timingMode = .easeInEaseOut
+        node.runAction(.repeatForever(.sequence([action, action.reversed()])))
+    }
+
+    private static func movingLandmarks(_ root: SCNNode, hole: Hole) {
+        switch hole.world {
+        case .beach: harbor(root, hole: hole)
+        case .forest: canopy(root, hole: hole)
+        case .crater: eruption(root, hole: hole)
+        case .village: winter(root, hole: hole)
+        }
+    }
+
+    private static func harbor(_ root: SCNNode, hole: Hole) {
+        let port: Float = hole.index.isMultiple(of: 2) ? -1 : 1
+        var boat = Mesh()
+        // Curved hull and alternating wind-filled sail panels.
+        boat.blob(V(0,0.66,0), V(7.8,1.05,2.5), 0xAD3530, sides: 10)
+        boat.blob(V(0,1.53,0), V(7.2,0.34,2.4), 0xFFF2C4, sides: 10)
+        boat.column(V(0,1,0), V(0,16,0), 0.17, 0.08, 0x593A40, sides: 5)
+        boat.triangle(V(0,16,0), V(4,15.6,0), V(0,14.8,0), 0xFF4A23)
+        for side: Float in [-1,1] {
+            func seam(_ t: Float) -> V {
+                V(side * (0.26 + 6.85 * (1-t)), 2.4 + t * (side < 0 ? 10 : 12), 1.3 * sin(t * .pi))
+            }
+            for i in 0..<5 {
+                let a = seam(Float(i)/5), b = seam(Float(i+1)/5)
+                let paint = side < 0 ? 0xFFAE27 : 0xF74E34
+                boat.quad(V(side*0.23,a.y,0), a, b, V(side*0.23,b.y,0), i == 1 || i == 4 ? paint : 0xFFFDEF)
+            }
+        }
+        let sail = boat.node(name: "Coral sails", unlit: true)
+        sail.simdPosition = V(-port * 23,0,-130)
+        root.addChildNode(sail)
+        sway(sail, .moveBy(x: CGFloat(port * 35), y: 0, z: -5, duration: 11))
+        sway(sail, .rotateBy(x: 0, y: 0, z: CGFloat(port * 0.10), duration: 1.25))
+
+        var ray = Mesh()
+        ray.column(.zero, V(34,-3,0), 0.7, 4, 0xFFF1A5, sides: 8)
+        let beam = ray.node(name: "Lighthouse beacon", unlit: true)
+        beam.opacity = 0.20
+        beam.geometry?.firstMaterial?.writesToDepthBuffer = false
+        beam.geometry?.firstMaterial?.blendMode = .add
+        beam.simdPosition = V(port * 21, 27, -160)
+        beam.runAction(.repeatForever(.rotateBy(x: 0, y: .pi * 2, z: 0, duration: 7)))
+        root.addChildNode(beam)
+    }
+
+    private static func canopy(_ root: SCNNode, hole: Hole) {
+        let seed = Float(hole.index) * 2.35
+        for side: Float in [-1,1] {
+            let z = -152 - 6 * cos(side)
+            let h = 39 + 9 * cos(side * 2.1 + seed)
+            let base = V(side * 11,0,z + 17)
+            // Equally spaced highlights travel exactly one row before looping.
+            var streaks = Mesh()
+            let step = V(0,h,-7) / 6
+            for i in 0..<6 {
+                for j in -3...3 {
+                    let n = Float(j)
+                    let a = step * (Float(i) + 0.14 + 0.33 * sin(n * 6.8))
+                    let p = a + V(n * 1.05,0,1.28)
+                    let across = V(0.18,0,0)
+                    streaks.quad(p - across,p + across,p + step*0.48 + across,p + step*0.48 - across,0xD9FFFF)
+                }
+            }
+            let flow = streaks.node(name: "Cascading water", unlit: true)
+            flow.simdPosition = base
+            let drop = SCNAction.moveBy(x: 0, y: -CGFloat(step.y), z: -CGFloat(step.z), duration: 0.42)
+            let reset = SCNAction.move(to: SCNVector3(base), duration: 0)
+            flow.runAction(.repeatForever(.sequence([drop, reset])))
+            root.addChildNode(flow)
+
+            var spray = Mesh()
+            for i in 0..<10 {
+                let p = V(Float(i) * 1.6 - 7, 1.4 + sin(Float(i)*4.2), 3)
+                spray.blob(p, V(3,2,3), 0xC8FAF7)
+            }
+            let mist = spray.node(name: "Mist", unlit: true)
+            mist.simdPosition = base
+            mist.opacity = 0.62
+            mist.geometry?.firstMaterial?.writesToDepthBuffer = false
+            sway(mist, .moveBy(x: CGFloat(side * 2), y: 2, z: 1, duration: 1.9))
+            root.addChildNode(mist)
+        }
+
+        // The flock banks together behind the green. Each pair of wings pivots
+        // at the body so that the wingtips trace an arc as the birds fly by.
+        let orbit = SCNNode()
+        orbit.simdPosition = V(0,13,-135)
+        orbit.runAction(.repeatForever(.rotateBy(x: 0, y: .pi * 2, z: 0, duration: 13)))
+        root.addChildNode(orbit)
+        for i in 0..<3 {
+            let n = Float(i)
+            var bird = Mesh()
+            bird.blob(.zero, V(1.6,0.7,0.65), 0xFB4931)
+            bird.blob(V(1.22,0.45,0), V(repeating: 0.72), 0xFFD14D)
+            bird.triangle(V(1.7,0.74,0), V(1.7,0.1,0), V(2.5,0.26,0), 0x17354E)
+            bird.triangle(V(-1,0,0.56), V(-1,0,-0.56), V(-4,-0.62,0), 0x039ACA)
+            let body = bird.node(name: "Macaw", unlit: true)
+            body.simdPosition = V(-n*5, n*1.9, 13 - n*3)
+            orbit.addChildNode(body)
+            for side: Float in [-1,1] {
+                var feather = Mesh()
+                let tip = V(-0.75,0.8,2.5*side)
+                feather.triangle(V(1,0,0), V(-1.2,0,0), tip, 0xFFBA20)
+                feather.triangle(V(-1.2,0,0), V(-2.6,0.5,side*4.3), tip, 0x039ACA)
+                let wing = feather.node(name: "Flight feathers", unlit: true)
+                wing.eulerAngles.x = -side*0.6
+                sway(wing, .rotateBy(x: CGFloat(side*1.36), y: 0, z: 0, duration: 0.31 + Double(i)*0.027))
+                body.addChildNode(wing)
+            }
+        }
+    }
+
+    private static func summit(_ hole: Hole) -> V {
+        let depth: Float = hole.par == 3 ? -264 : -231
+        return V(12*sin(Float(hole.index)*2.35), Float(12+11*hole.par), depth)
+    }
+
+    private static func volcano(_ m: inout Mesh, hole: Hole) {
+        // Adjacent terraces share vertices. Twist each level a little to make
+        // the molten seams turn with the shape of the mountain.
+        let peak = summit(hole)
+        let seed = Float(hole.index) * 2.35
+        func point(_ i: Int, _ j: Int) -> V {
+            let a = Float(i % 48) * (.pi / 24)
+            let slope = Float(j) / 8
+            let bend = 0.072 * sin(a * 5 + Float(j) * 2.4 + seed)
+            let ridge = 1 + 0.083 * cos(8*a + seed) + 0.055 * sin(13*a + 6*slope)
+            let r = (16 + slope * (38 + slope * 27)) * ridge
+            let y = (peak.y + sin(a*7 + seed)*2.1) * (1-slope)
+            return V(peak.x,y,peak.z) + r * radial(a + bend)
+        }
+        let rock = [0x63374A, 0x7D4354, 0x592F49, 0x482A47, 0x66314A]
+        for i in 0..<48 {
+            let molten = i % 7 == 2 || i % 11 == 5
+            for j in 0..<8 {
+                let lava = (i+j).isMultiple(of: 3) ? 0xFFAC35 : 0xFF6021
+                let tint = molten || j == 0 ? lava : rock[(i+j/3) % rock.count]
+                m.quad(point(i,j+1),point(i+1,j+1),point(i+1,j),point(i,j),tint)
+            }
+            m.triangle(peak,point(i,0),point(i+1,0),0xFFF279)
+        }
+    }
+
+    private static func eruption(_ root: SCNNode, hole: Hole) {
+        let vent = summit(hole)
+        // Split vertical travel into ease-out ascent and ease-in descent.
+        // Horizontal travel stays linear, giving each spray a ballistic arc.
+        for i in 0..<6 {
+            let n = Float(i)
+            var spray = Mesh()
+            for j in -2...2 {
+                let d = Float(j)
+                let p = V(d*2,3*cos(n+d),0)
+                let r = Float(1.4) + 0.8*cos(d*2+n)
+                spray.blob(p, V(r,r*1.6,r), j == 0 ? 0xFFF9B5 : 0xFFAE32, sides: 5)
+            }
+            let sparks = spray.node(name: "Volcanic spray", unlit: true)
+            let v = radial(n * 2.4)
+            let origin = vent + v * 4 - up * 4
+            let drift = SCNNode()
+            drift.simdPosition = origin
+            drift.addChildNode(sparks)
+            let height = CGFloat(19 + 8 * sin(n * 1.7))
+            let time = Double(sqrt(2*height / 9.81))
+            let rise = SCNAction.moveBy(x: 0, y: height, z: 0, duration: time)
+            rise.timingMode = .easeOut
+            let drop = SCNAction.moveBy(x: 0, y: -height-CGFloat(vent.y*0.87), z: 0, duration: time*1.8)
+            drop.timingMode = .easeIn
+            let travel = SCNAction.moveBy(x: CGFloat(v.x*56), y: 0, z: CGFloat(v.z*56), duration: time*2.8)
+            let delay = Double(i)*0.63
+            let arc = SCNAction.sequence([rise,drop,.move(to: SCNVector3(0,0,0), duration: 0)])
+            let path = SCNAction.sequence([travel,.move(to: SCNVector3(origin), duration: 0)])
+            drift.runAction(.sequence([.wait(duration: delay), .repeatForever(path)]))
+            sparks.runAction(.sequence([.wait(duration: delay), .repeatForever(arc)]))
+            root.addChildNode(drift)
+        }
+
+        // Swells pulse through vents on the nearer basalt ledge as well as
+        // the summit, so even short holes have some action below the skyline.
+        var vents = Mesh()
+        for i in -3...3 {
+            let x = Float(i)*13 + 6
+            vents.column(V(x,-1,-129),V(x,9+3*sin(x),-129),1.5,0.2,0xFF8A19,sides: 5)
+            vents.blob(V(x,10.4+3*sin(x),-129),V(0.54,1,0.54),0xFFED88,sides: 5)
+        }
+        let fountain = vents.node(name: "Lava fountains", unlit: true)
+        fountain.simdPosition = -up * 4
+        sway(fountain, .moveBy(x: 0, y: 8, z: 0, duration: 1.6))
+        root.addChildNode(fountain)
+    }
+
+    private static func winter(_ root: SCNNode, hole: Hole) {
+        // Two overlapping curtains of flakes, each batched into one draw.
+        // The lowest band sinks below the ground before its cycle repeats.
+        let length = Float(hole.tee.toCup)
+        for layer in 0...1 {
+            var flakes = Mesh()
+            for i in 0..<Int(length * 3.4) {
+                let n = Float(i + 11_003 * layer)
+                let z = -95 + (length + 6) * (0.5 + 0.5 * sin(n*3.13))
+                let x = Float(golf_axis(hole.code,Double(z))) + sin(n*2.243) * 27
+                let y = 4.2 + 4.1*sin(n*1.311)
+                let r = 0.026 + 0.02 * cos(n*3.4)
+                let side = V(r,0,0), top = up * r
+                for j in 0...3 {
+                    let p = V(x,y + Float(j)*8.4,z)
+                    flakes.quad(p-side,p+top,p+side,p-top,0xF9FFFF)
+                }
+            }
+            let snow = flakes.node(name: "Soft snow", unlit: true)
+            snow.opacity = 0.75
+            snow.geometry?.firstMaterial?.writesToDepthBuffer = false
+            let fall = SCNAction.moveBy(x: 0, y: -8.4, z: 0, duration: 4.7 + Double(layer))
+            snow.runAction(.repeatForever(.sequence([fall, .move(to: SCNVector3(0,0,0), duration: 0)])))
+            root.addChildNode(snow)
+        }
+
+        var train = Mesh()
+        for i in 0..<4 {
+            let p = V(-Float(i)*8.6,1.2,0)
+            let tint = i.isMultiple(of: 2) ? 0xCD2121 : 0x047563
+            train.column(p,p+up*3.8,3.6,3.6,tint,sides: 6)
+            train.column(p+up*3.8,p+up*4.4,4,3.6,0xF6F9FF,sides: 6)
+            for side: Float in [-1,1] {
+                let window = p + V(side*1.43,1.3,3.13)
+                train.column(window,window+up*1.85,0.75,0.75,0xFFCE37,sides: 5)
+                train.blob(p+V(side*2.2,0,2.25),V(1.2,1.2,0.7),0x292446)
+            }
+            if i == 0 {
+                train.blob(p+V(4.65,1.3,0), V(3.6,1.45,2.4), 0xCD2121)
+                train.blob(p+V(5,0,0.45), V(1.25,1.25,2.2), 0x292446)
+                train.column(p+V(5,2,0),p+V(5,5,0),0.74,1,0x352848)
+                train.blob(p+V(7.9,1.4,0), V(repeating: 0.84), 0xFFDB61)
+            }
+        }
+        let express = train.node(name: "Village express")
+        express.simdPosition = V(-5,6,-127)
+        sway(express, .moveBy(x: 44, y: 0, z: 0, duration: 9))
+        var steam = Mesh()
+        for i in 1...4 {
+            let n = Float(i)
+            steam.blob(V(6-n*1.35,6+n*1.75,0), V(repeating: 0.9+n*0.21), 0xDAEDFB)
+        }
+        let puffs = steam.node(name: "Winter steam", unlit: true)
+        puffs.opacity = 0.68
+        puffs.geometry?.firstMaterial?.writesToDepthBuffer = false
+        sway(puffs, .moveBy(x: -0.9, y: 0.82, z: 0, duration: 0.74))
+        express.addChildNode(puffs)
+        root.addChildNode(express)
+    }
+
+    private static func reflections(_ root: SCNNode, hole: Hole) {
+        var glints = Mesh()
+        let flash = hole.world == .crater ? 0xFFF299 : 0xEAFFFF
+        let tee = Float(hole.tee.z)
+        // The same draw also carries the moving surface glints on the coast.
+        for i in 0..<600 {
+            let n = Float(i)
+            let z = -96 + (tee + 102) * (0.5+0.5*sin(n*1.13))
+            let side: Float = i.isMultiple(of: 2) ? 1 : -1
+            let r = Float(golf_width(hole.code,Double(z))) + 7 + 19 * pow(sin(n*3.43),2)
+            let x = Float(golf_axis(hole.code,Double(z))) + side*r
+            let p = V(x,-0.021,z)
+            let long = V(0.78 + 0.4*sin(n),0,0.14)
+            let wide = V(0,0,0.08)
+            glints.quad(p-long, p+wide, p+long, p-wide, flash)
+        }
+        for i in 0..<golf_hazard_count(hole.code) {
+            let pit = Trap(golf_hazard(hole.code,i), world: hole.world)
+            guard !pit.sand else { continue }
+            for j in 0..<20 {
+                let n = Float(j)
+                let offset = radial(n*2.4) * (0.64 * sqrt(n/20))
+                let p = pit.center + offset * pit.radius + up * 0.026
+                let span = V(0.38 + 0.17 * cos(n),0,0.05)
+                let rim = V(0,0,0.05)
+                glints.quad(p-span,p+rim,p+span,p-rim,flash)
+            }
+        }
+        let ripples = glints.node(name: "Wind ripples", unlit: true)
+        sway(ripples, .moveBy(x: 0.29, y: 0, z: -0.37, duration: 1.6))
+        root.addChildNode(ripples)
     }
 
     // MARK: - Terrain
+
+    // Cut directly into the tessellated fairway. An overlay a few millimeters
+    // above it can z-fight when surveying a long hole from high overhead.
+    @MainActor private struct Trap {
+        let center: V
+        let radius: V
+        let sand: Bool
+        let palette: [Int]
+
+        init(_ hazard: GolfHazard, world: World) {
+            center = V(Float(hazard.x),0,Float(hazard.z))
+            radius = V(Float(hazard.rx),0,Float(hazard.rz))
+            sand = hazard.surface == GolfSand
+            if sand {
+                palette = [0x487831, 0xA16E36, 0xE5B269, 0xFFE6A1, 0xFFF1BD]
+            } else {
+                switch world {
+                case .beach: palette = [0x306B4D, 0xFFF1BC, 0xA8FFF3, 0x24D0D3, 0x147EB6]
+                case .forest: palette = [0x33592C, 0x729F4B, 0x99E8CB, 0x1BB3AF, 0x0D667F]
+                case .crater: palette = [0x563244, 0x872C28, 0xFA4124, 0xFF7728, 0xFFBC31]
+                case .village: palette = [0x5A7698, 0xF6FFFF, 0xA8EEF7, 0x588DCE, 0x304EA7]
+                }
+            }
+        }
+
+        func edge(at z: Float, side: Float, ring: Float = 1) -> Float {
+            let v = (z-center.z)/radius.z
+            return center.x + side * radius.x * sqrt(max(0, ring*ring - v*v))
+        }
+
+        func trim(_ a: V, _ b: V, _ c: V, _ d: V, _ color: Int, in m: inout Mesh) {
+            // Pin each end of the turf strip to the left or right shoreline.
+            for side: Float in [-1,1] {
+                let x = edge(at: a.z, side: side), y = edge(at: c.z, side: side)
+                func clip(_ p: V, to boundary: Float) -> V {
+                    V(side * max(side*p.x, side*boundary),p.y,p.z)
+                }
+                m.quad(clip(a,to:x),clip(b,to:x),clip(c,to:y),clip(d,to:y),color)
+            }
+        }
+
+        func strip(_ z: Float, _ next: Float, in m: inout Mesh) {
+            let rings: [Float] = [1, 0.96, 0.91, 0.82, 0.68, 0]
+            for side: Float in [-1,1] {
+                func point(_ row: Float, _ ring: Float) -> V {
+                    V(edge(at: row, side: side, ring: ring), 0, row)
+                }
+                for i in palette.indices {
+                    let a = rings[i], b = rings[i+1]
+                    m.quad(point(z,a),point(z,b),point(next,b),point(next,a),palette[i])
+                }
+            }
+        }
+    }
 
     private static let green = 0xAADF59, collar = 0x6FC04B, fairway = 0x82CC42
     private static let rough = 0x50AB43, fringe = 0x69BD3E, beach = 0xFFE29D
@@ -115,12 +475,13 @@ enum Island {
     private static func landscape(_ mesh: inout Mesh, hole: Hole) {
         let fringeColors: [Int]
         switch hole.world {
-        case .beach: fringeColors = [beach, 0xC8FFFA, 0x65E1D8, 0x24C7C7, 0x13AFC7, 0x0C97BE, 0xA3F1E8]
-        case .forest: fringeColors = [0xD5B97B, 0xAAEDD6, 0x37B7AC, 0x178D89, 0x087576, 0x105965, 0x76DED3]
-        case .crater: fringeColors = [0x665164, 0xFFE27F, 0xFF942F, 0xF74318, 0xAF2223, 0x782732, 0xFFCB46]
-        case .village: fringeColors = [0xF5FBFF, 0xCFF7FF, 0x99D4ED, 0x648BC2, 0x405E98, 0x314175, 0xBBF3FF]
+        case .beach: fringeColors = [beach, 0xC8FFFA, 0x65E1D8, 0x24C7C7, 0x13AFC7, 0x0C97BE]
+        case .forest: fringeColors = [0xD5B97B, 0xAAEDD6, 0x37B7AC, 0x178D89, 0x087576, 0x105965]
+        case .crater: fringeColors = [0x665164, 0xFFE27F, 0xFF942F, 0xF74318, 0xAF2223, 0x782732]
+        case .village: fringeColors = [0xF5FBFF, 0xCFF7FF, 0x99D4ED, 0x648BC2, 0x405E98, 0x314175]
         }
         let bands = [green, collar, fairway, fringe, rough] + fringeColors
+        let traps = (0..<golf_hazard_count(hole.code)).map { Trap(golf_hazard(hole.code,$0), world: hole.world) }
         let tee = Int(hole.tee.z)
         func row(_ z: Float, _ side: Float) -> [V] {
             let beyond = max(0, max(z - Float(tee), -90 - z))
@@ -152,26 +513,23 @@ enum Island {
                         mesh.quad(onGreen(last[1],a), onGreen(last[1],b), onGreen(next[1],b), onGreen(next[1],a), green)
                     }
                 }
+                // The layout places traps in distinct, non-overlapping Z intervals.
+                let z = last[0].z
+                let trap = traps.first { abs($0.center.z - (z - 0.125)) < $0.radius.z + 0.125 }
+                if let trap, side > 0 { trap.strip(z, next[0].z, in: &mesh) }
                 for k in 1..<10 {
-                    mesh.quad(last[k], last[k+1], next[k+1], next[k], bands[k])
+                    if let trap, k <= 5 {
+                        trap.trim(last[k], last[k+1], next[k+1], next[k], bands[k], in: &mesh)
+                    } else {
+                        mesh.quad(last[k], last[k+1], next[k+1], next[k], bands[k])
+                    }
                 }
                 last = next
             }
         }
         // Keep the distant water plane below even the deepest part of a green.
         let sea: Float = -0.35
-        mesh.quad(V(-345,sea,390), V(345,sea,390), V(345,sea,-380), V(-345,sea,-380), fringeColors[5])
-        for i in 0..<600 {
-            let n = Float(i)
-            let z = -125 + (Float(tee)+160) * (0.5+0.5*sin(n*1.13))
-            let side: Float = i.isMultiple(of: 2) ? 1 : -1
-            let r = Float(golf_width(hole.code,Double(z))) + 6 + 50 * pow(sin(n*3.43),2)
-            let x = Float(golf_axis(hole.code,Double(z))) + side*r
-            let p = V(x,-0.021,z)
-            let long = V(0.78 + 0.4*sin(n),0,0.14)
-            let wide = V(0,0,0.08)
-            mesh.quad(p-long, p+wide, p+long, p-wide, fringeColors[6])
-        }
+        mesh.quad(V(-750,sea,800), V(750,sea,800), V(750,sea,-800), V(-750,sea,-800), fringeColors[5])
     }
 
     private static func skyTexture(_ colors: [Int]) -> UIImage {
@@ -198,8 +556,8 @@ enum Island {
         for y in 0..<size {
             for x in 0..<size {
                 seed = seed &* 1664525 &+ 1013904223
-                let stripe = (x + y) % size < size/2 ? 13 : 0
-                let value = UInt8(217 + stripe + Int(seed >> 28))
+                let stripe = (x + y) % size < size/2 ? 23 : 0
+                let value = UInt8(212 + stripe + Int(seed >> 28))
                 bytes.append(value)
                 bytes.append(value)
                 bytes.append(value)
@@ -264,8 +622,35 @@ enum Island {
                 }
                 palm(&m,&shadows,V(side*21,0,tee+31),8,side)
             }
-            lighthouse(&m, V(hole.index.isMultiple(of: 2) ? -21 : 21, -0.25, -146))
+            // Basalt sea arch, with a lighthouse perched on the grass above.
+            let port: Float = hole.index.isMultiple(of: 2) ? -1 : 1
+            let ledge = V(port * 21,9,-160)
+            for side: Float in [-1,1] {
+                let pier = ledge + V(side*13,-10,0)
+                m.column(pier,ledge+V(side*10,3,0),6,4.5,0x466970,sides: 8)
+                m.blob(pier+up*3,V(6.5,3,7),0x507D67)
+            }
+            m.blob(ledge+up*1.2,V(15,3.4,8),0x527279,sides: 11)
+            m.blob(ledge+up*3.6,V(15,1.8,8),0x80C548,sides: 11)
+            lighthouse(&m, ledge)
         case .forest:
+            // Rope footbridge suspended between the cliffs behind the green.
+            for i in -14..<14 {
+                func plank(_ n: Int) -> V {
+                    let x = Float(n) * 2.5
+                    return V(x, 9 + x*x * 0.007, -127)
+                }
+                let a = plank(i), b = plank(i+1), edge = V(0,0,1.35)
+                m.quad(a-edge,b-edge,b+edge,a+edge,i.isMultiple(of: 2) ? 0x984E32 : 0xC88042)
+                m.quad(a+edge,b+edge,b+edge-up*0.6,a+edge-up*0.6,0x814628)
+                m.column(a+up*2,b+up*2,0.13,0.13,0xFFE4A3,sides: 4)
+                m.column(a,a+up*2.2,0.11,0.11,0x9C5B30,sides: 4)
+            }
+            for side: Float in [-1,1] {
+                let end = V(side*35,0,-127)
+                m.column(end,end+up*18,10,7,0x295C57,sides: 7)
+                m.blob(end+up*17,V(9,2.8,8),0x60AA43)
+            }
             // Twin cascades framed by jungle canopy, visible down the fairway.
             for i in -5...5 {
                 let a = Float(i)
@@ -286,19 +671,17 @@ enum Island {
                 }
             }
         case .crater:
-            let base = V(12*sin(seed),0,-212)
-            m.column(base,base+up*62,75,19,0x5C3548,sides: 17)
-            m.column(base+up*62,base+up*68,19,16,0xFF6524,sides: 17)
-            for i in 0..<22 {
-                let t = Float(i)*2.4
-                let ray = radial(t)
-                let start = base + ray*18 + up*65
-                let mid = base + ray*43 + up*37
-                m.column(start,mid,1.4,1,0xFF9327,sides: 5)
-                m.column(mid,base+ray*77,1,1.8,0xFF5120,sides: 5)
-                m.blob(base+ray*10+up*(78+10*sin(t*5)), V(2,4,2),0xFFAD36)
-            }
+            volcano(&m, hole: hole)
             for i in -4...4 { basalt(&m,V(Float(i)*13,0,-136),sin(Float(i))) }
+            for side: Float in [-1,1] {
+                for i in 0...9 {
+                    let n = Float(i)
+                    let top = 39 + 27 * sin(n*7.8 + seed)
+                    let p = V(side*(100 + 13*sin(n)),0,-190 + n*42)
+                    m.column(p,p+up*top,30,11,0x643654,sides: 7)
+                    m.column(p+up*top,p+up*(top+1),11,10,0xFE6F31,sides: 7)
+                }
+            }
         case .village:
             for i in -5...5 {
                 let x = Float(i) * 14
@@ -311,7 +694,18 @@ enum Island {
                     pine(&m,V(x+5,0,-130),10,lights: true)
                 }
             }
-            pine(&m,V(-4,0,-132),23,lights: true)
+            pine(&m,V(-9,0,-141),23,lights: true)
+            // Raised railway carrying the little express between snowy woods.
+            for i in -6...6 {
+                let p = V(Float(i)*10,0,-127)
+                m.column(p,p+up*5,1.2,1,0x644253,sides: 6)
+                let left = p + V(-5,6,2), right = p + V(5,6,2)
+                m.quad(left-up*1.6,right-up*1.6,right-up*0.42,left-up*0.42,0x983747)
+                m.quad(left,right,right-V(0,0,4),left-V(0,0,4),0xEEF8FF)
+                m.quad(left,right,right-up*0.42,left-up*0.42,0xE7F6FF)
+                m.blob(left-up,V(repeating: 0.46),0xFFDB61,sides: 5)
+                if abs(i) >= 5 { pine(&m,p+V(0,0,6),17,lights: false) }
+            }
         }
     }
 

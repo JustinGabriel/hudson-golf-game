@@ -78,6 +78,37 @@ final class MenuUITests: XCTestCase {
     }
 
     @MainActor
+    func testRivalRoundClubSelectionAndOverhead() {
+        let app = launch()
+        tap(app.buttons["menu.worlds"])
+        tap(app.buttons["world.0"])
+        for name in ["Hard", "Medium", "Easy"] {
+            let option = app.buttons["mode.\(name)"]
+            tap(option, scrollingIn: app)
+            XCTAssertTrue(option.isSelected)
+        }
+        tap(app.buttons["round.start"])
+        tap(app.buttons["game.map"])
+        XCTAssertTrue(app.buttons["map.close"].waitForExistence(timeout: 5))
+        let aerial = XCTAttachment(screenshot: app.screenshot())
+        aerial.name = "Full hole and landing zone"
+        aerial.lifetime = .keepAlways
+        add(aerial)
+        tap(app.buttons["map.close"])
+        tap(app.buttons["game.club"])
+        tap(app.buttons["Wedge • High and soft"])
+        XCTAssertTrue(app.buttons["game.club"].label.contains("Wedge"))
+        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.59))
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78))
+        from.press(forDuration: 0.12, thenDragTo: to)
+        tap(app.buttons["shot.skip"])
+        // The CPU plays through automatically and returns control to Hudson.
+        XCTAssertTrue(app.buttons["game.pause"].waitForExistence(timeout: 15))
+        // A mistimed release into water costs an extra stroke.
+        XCTAssertTrue(app.staticTexts["Shot 2"].exists || app.staticTexts["Shot 3"].exists)
+    }
+
+    @MainActor
     func testInstructionsAndBothOutfits() {
         let app = launch()
         tap(app.buttons["How to play"])

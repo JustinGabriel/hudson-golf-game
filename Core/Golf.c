@@ -36,8 +36,12 @@ static const Layout layouts[4][9] = {
     }
 };
 
+static int course_index(int course) {
+    return course < 0 || course >= 36 ? 0 : course;
+}
+
 static const Layout *layout(int course) {
-    if (course < 0 || course >= 36) course = 0;
+    course = course_index(course);
     return &layouts[course % 4][course / 4];
 }
 
@@ -72,8 +76,43 @@ double golf_height(int course, double x, double z) {
     return edge * edge * (tilt * x + 0.011 * v + 0.002 * x * v);
 }
 
-int golf_surface(int course, GolfPoint p) {
+enum { MaxHazards = 6 };
+
+int golf_hazard_count(int course) {
+    int par = golf_par(course);
+    return par == 3 ? 3 : par == 4 ? 4 : MaxHazards;
+}
+
+GolfHazard golf_hazard(int course, int index) {
+    course = course_index(course);
+    if (index < 0 || index >= golf_hazard_count(course)) return (GolfHazard){0};
+    const Layout *hole = layout(course);
+    double side = (course + course / 4) % 2 ? -1 : 1;
+    double variation = 0.2 * ((course * 7) % 11 - 5);
+
+    // Two greenside traps outside the putting surface. The others flank
+    // typical carry and lay-up zones and move with the bends in the fairway.
+    if (index == 0) return (GolfHazard){side * 17.9, -86.5 + 2*variation, 3.6, 5.1, GolfSand};
+    if (index == 1) return (GolfHazard){-side * 14.5, -101, 3.4, 4.5, GolfSand};
+
+    const double locations[] = {0.46, 0.78, 0.63, 0.28};
+    double z = golf_tee_z(course) - hole->length * (locations[index-2] + 0.04*variation);
+    double center = golf_axis(course, z), width = golf_width(course, z);
+    if (index % 2) side = -side;
+    if (side * center < 0 && side * center + 0.47 * width < 6) side = -side;
+    double x = center + side * 0.67 * width;
+    if (index % 2) return (GolfHazard){x, z, 0.18*width, 5.5 + variation, GolfSand};
+    return (GolfHazard){x, z, 0.20*width, fmin(7.5 + variation, 0.38*width), GolfWater};
+}
+
+static int surface_at(int course, GolfPoint p, const GolfHazard *hazards, int count) {
     if (cup_distance_squared(p) <= 13 * 13) return GolfGreen;
+    for (int i = 0; i < count; i++) {
+        GolfHazard h = hazards[i];
+        if (fabs(p.z - h.z) > h.rz) continue;
+        double u = (p.x - h.x) / h.rx, v = (p.z - h.z) / h.rz;
+        if (u*u + v*v <= 1) return h.surface;
+    }
     double dx = p.x - golf_axis(course, p.z);
     double dz = p.z - fmin(golf_tee_z(course), fmax(cup.z, p.z));
     double width = golf_width(course, p.z);
@@ -83,29 +122,64 @@ int golf_surface(int course, GolfPoint p) {
     return GolfWater;
 }
 
+static int load_hazards(int course, GolfHazard *hazards) {
+    int count = golf_hazard_count(course);
+    for (int i = 0; i < count; i++) hazards[i] = golf_hazard(course, i);
+    return count;
+}
+
+int golf_surface(int course, GolfPoint p) {
+    GolfHazard hazards[MaxHazards];
+    int count = load_hazards(course, hazards);
+    return surface_at(course, p, hazards, count);
+}
+
+static int driver_tee(int course, GolfPoint p) {
+    return golf_par(course) > 3 && fabs(p.x) < 0.001 && fabs(p.z - golf_tee_z(course)) < 0.001;
+}
+
 int golf_club(int course, GolfPoint p) {
+    if (driver_tee(course, p)) return GolfDriver;
     int surface = golf_surface(course, p);
     if (surface == GolfGreen) return GolfPutter;
     if (surface == GolfSand || cup_distance_squared(p) <= 48 * 48) return GolfWedge;
     return GolfIron;
 }
 
-double golf_max_distance(int course, GolfPoint p) {
+int golf_can_use(int course, GolfPoint p, int club) {
+    switch (golf_surface(course, p)) {
+        case GolfGreen: return club == GolfPutter;
+        case GolfSand: return club == GolfWedge;
+        case GolfFairway:
+            return club == GolfIron || club == GolfWedge ||
+                   (club == GolfDriver && driver_tee(course, p));
+        default: return 0;
+    }
+}
+
+double golf_club_range(int course, GolfPoint p, int club) {
+    if (!golf_can_use(course, p, club)) club = golf_club(course, p);
     if (golf_surface(course, p) == GolfSand) return 43;
-    const double limits[] = {116, 60, 21};
-    return limits[golf_club(course, p)];
+    const double limits[] = {116, 60, 21, 174};
+    return limits[club];
+}
+
+double golf_max_distance(int course, GolfPoint p) {
+    return golf_club_range(course, p, golf_club(course, p));
 }
 
 static void record(ShotResult *result, GolfPoint p, GolfPoint *samples, int capacity) {
     if (samples && result->count < capacity) samples[result->count++] = p;
 }
 
-// The calibration pass on level, calm ground has no cup or hazards. Only
-// the actual shot gets wind and break, so neither is silently compensated.
+// Calibrate the standard rollout on level, calm ground. Wind, break, spin
+// and interior hazards apply only on the real trajectory.
 static double simulate(int course, GolfPoint start, double angle, double loft, double speed,
-                       double windX, double windZ, ShotResult *result,
+                       double windX, double windZ, double spin, ShotResult *result,
                        GolfPoint *samples, int capacity) {
     const double drag = 0.13;
+    GolfHazard hazards[MaxHazards];
+    int count = result ? load_hazards(course, hazards) : 0;
     double vx = speed * cos(loft) * sin(angle);
     double vz = -speed * cos(loft) * cos(angle);
     double up = speed * sin(loft);
@@ -116,7 +190,10 @@ static double simulate(int course, GolfPoint start, double angle, double loft, d
     for (int tick = 1; tick < GolfCapacity; tick++) {
         double remaining = 1.0 / (double)GolfHz;
         while (remaining > 0 && airborne) {
-            double ax = drag * (windX - vx), az = drag * (windZ - vz);
+            // Off-center contact bends the shot gradually. The lateral lift
+            // follows the velocity vector and drops away at first bounce.
+            double ax = drag * (windX - vx) - spin * vz;
+            double az = drag * (windZ - vz) + spin * vx;
             double ay = -9.81 - drag * up;
             double dt = remaining;
             double surface = result ? golf_height(course, p.x + vx*dt, p.z + vz*dt) : 0;
@@ -136,7 +213,8 @@ static double simulate(int course, GolfPoint start, double angle, double loft, d
 
             p.y = result ? golf_height(course, p.x, p.z) : 0;
             if (!impacts && result) result->landing = tick;
-            int lie = golf_surface(course, p);
+            spin = 0;
+            int lie = surface_at(course, p, hazards, count);
             if (lie == GolfWater && result) {
                 result->water = 1;
                 record(result, p, samples, capacity);
@@ -156,7 +234,7 @@ static double simulate(int course, GolfPoint start, double angle, double loft, d
         }
 
         if (!airborne && remaining > 0) {
-            int lie = golf_surface(course, p);
+            int lie = surface_at(course, p, hazards, count);
             if (lie == GolfGreen && result) {
                 const double e = 0.02;
                 double dx = golf_height(course,p.x+e,p.z) - golf_height(course,p.x-e,p.z);
@@ -176,7 +254,7 @@ static double simulate(int course, GolfPoint start, double angle, double loft, d
             vz *= 1 - loss;
             if (result) {
                 p.y = golf_height(course, p.x, p.z);
-                if (golf_surface(course, p) == GolfWater) {
+                if (surface_at(course, p, hazards, count) == GolfWater) {
                     result->water = 1;
                     record(result, p, samples, capacity);
                     return 0;
@@ -217,8 +295,8 @@ static double simulate(int course, GolfPoint start, double angle, double loft, d
     return hypot(p.x-start.x,p.z-start.z);
 }
 
-ShotResult golf_shoot(int course, GolfPoint start, double angle, double distance, double timing,
-                      double windX, double windZ, GolfPoint *samples, int capacity) {
+ShotResult golf_shoot_club(int course, GolfPoint start, int club, double angle, double distance,
+                           double timing, double windX, double windZ, GolfPoint *samples, int capacity) {
     start.y = golf_height(course, start.x, start.z);
     ShotResult shot = {.landing = -1, .rest = start};
     if (!isfinite(angle) || !isfinite(distance) || !isfinite(timing) || distance <= 0) {
@@ -226,21 +304,29 @@ ShotResult golf_shoot(int course, GolfPoint start, double angle, double distance
         return shot;
     }
 
-    int club = golf_club(course, start);
-    const double lofts[] = {30, 43, 0};
-    const double dispersion[] = {12, 10, 7};
+    if (!golf_can_use(course, start, club)) club = golf_club(course, start);
+    const double lofts[] = {30, 43, 0, 23};
+    const double dispersion[] = {8, 7, 7, 8};
+    const double spinRates[] = {2.6, 1.9, 0, 3.0};
     double loft = lofts[club] * degree;
-    distance = fmin(distance, golf_max_distance(course, start));
+    distance = fmin(distance, golf_club_range(course, start, club));
     timing = fmax(-1, fmin(timing, 1));
 
     double lo = 0, hi = club == GolfPutter ? 16 : 64;
     for (int i = 0; i < 18; ++i) {
         double v = 0.5 * (lo + hi);
-        if (simulate(course, start, angle, loft, v, 0, 0, NULL, NULL, 0) < distance) lo = v;
+        if (simulate(course, start, angle, loft, v, 0, 0, 0, NULL, NULL, 0) < distance) lo = v;
         else hi = v;
     }
     double speed = 0.5 * (lo + hi) * (1 - 0.07 * fabs(timing));
     angle += degree * dispersion[club] * timing;
-    simulate(course, start, angle, loft, speed, windX, windZ, &shot, samples, capacity);
+    double spin = degree * spinRates[club] * timing;
+    simulate(course, start, angle, loft, speed, windX, windZ, spin, &shot, samples, capacity);
     return shot;
+}
+
+ShotResult golf_shoot(int course, GolfPoint start, double angle, double distance, double timing,
+                      double windX, double windZ, GolfPoint *samples, int capacity) {
+    return golf_shoot_club(course, start, golf_club(course, start), angle, distance, timing,
+                           windX, windZ, samples, capacity);
 }

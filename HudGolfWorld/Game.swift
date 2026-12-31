@@ -64,12 +64,32 @@ extension GolfPoint {
     var toCup: Double { distance(to: .pin) }
     var bearing: Double { atan2(-x, z - Self.pin.z) }
     var putt: Bool { toCup <= 13 }
-    func club(_ hole: Hole) -> String {
-        ["Iron", "Wedge", "Putter"][Int(golf_club(hole.code, self))]
-    }
     func distance(to p: GolfPoint) -> Double { hypot(p.x - x, p.z - z) }
     func between(_ p: GolfPoint, _ t: Double) -> GolfPoint {
         GolfPoint(x: x + (p.x-x)*t, y: y + (p.y-y)*t, z: z + (p.z-z)*t)
+    }
+}
+
+enum Club: Int, CaseIterable {
+    case iron, wedge, putter, driver
+    var name: String { ["Iron", "Wedge", "Putter", "Driver"][rawValue] }
+    var description: String {
+        switch self {
+        case .driver: return "Big drive • Long tees"
+        case .iron: return "Steady flight"
+        case .wedge: return "High and soft"
+        case .putter: return "Roll on the green"
+        }
+    }
+
+    static func recommended(at p: GolfPoint, hole: Hole) -> Club {
+        Club(rawValue: Int(golf_club(hole.code, p))) ?? .iron
+    }
+    func available(at p: GolfPoint, hole: Hole) -> Bool {
+        golf_can_use(hole.code, p, Int32(rawValue)) != 0
+    }
+    func reach(from p: GolfPoint, hole: Hole) -> Double {
+        golf_club_range(hole.code, p, Int32(rawValue))
     }
 }
 
@@ -92,10 +112,11 @@ struct Aim: Equatable {
 
     // Aerial scout assumes a full swing. Changing the aim adjusts the
     // reference, but pulling never reveals or moves the landing marker.
-    func fullRange(from p: GolfPoint, hole: Hole) -> Double {
-        let limit = golf_max_distance(hole.code, p)
+    func fullRange(from p: GolfPoint, hole: Hole, club: Club? = nil) -> Double {
+        let selected = club ?? .recommended(at: p, hole: hole)
+        let limit = selected.reach(from: p, hole: hole)
         if p.putt { return min(limit, p.toCup < 1 ? 1.8 : p.toCup < 3 ? 5 : p.toCup < 7 ? 11 : 21) }
-        let stock = p.toCup < 24 ? 31.0 : 0.9 * limit
+        let stock = selected == .wedge && p.toCup < 24 ? 31.0 : 0.9 * limit
         return min(limit, stock * (1 + adjustment))
     }
 }
@@ -135,6 +156,8 @@ struct Swing {
 
 struct Shot {
     let points: [GolfPoint]
+    let club: Club
+    let power: Double
     let result: ShotResult
     let angle: Double
     let error: Double
@@ -157,14 +180,21 @@ struct Shot {
     }
 
     init(start: GolfPoint, aim: Aim, pull: Double, needle: Double,
-         hole: Hole = Hole(), wind: Wind = .calm, guide: Bool = false) {
+         hole: Hole = Hole(), wind: Wind = .calm, guide: Bool = false, club: Club? = nil) {
+        if let club, club.available(at: start, hole: hole) {
+            self.club = club
+        } else {
+            self.club = .recommended(at: start, hole: hole)
+        }
+        power = unit(pull)
         let read = start.putt ? Self.greenRead(from: start, hole: hole) : nil
-        var range = aim.fullRange(from: start, hole: hole) * pow(unit(pull), start.putt ? 1.65 : 1.15)
+        var range = aim.fullRange(from: start, hole: hole, club: self.club) * pow(power, start.putt ? 1.65 : 1.15)
         if guide, let read { range = read.range }
         angle = (read?.angle ?? start.bearing) + aim.turn
         error = Swing.error(needle: needle)
         var path = Array(repeating: GolfPoint.tee, count: Int(GolfCapacity))
-        result = golf_shoot(hole.code, start, angle, range, error, wind.x, wind.z, &path, Int32(GolfCapacity))
+        result = golf_shoot_club(hole.code, start, Int32(self.club.rawValue), angle, range,
+                                 error, wind.x, wind.z, &path, Int32(GolfCapacity))
         path.removeLast(path.count - Int(result.count))
         points = path
         speed = start.putt ? 1 : 1.5
@@ -212,6 +242,58 @@ struct Shot {
     }
 }
 
+enum Finish: Int, CaseIterable {
+    case complete, par, birdie, eagle, albatross, ace
+    init(strokes: Int, par: Int) {
+        if strokes == 1 { self = .ace; return }
+        switch strokes - par {
+        case -3: self = .albatross
+        case -2: self = .eagle
+        case -1: self = .birdie
+        case 0: self = .par
+        default: self = .complete
+        }
+    }
+    var title: String {
+        ["Hole complete!", "Par!", "Birdie!", "Eagle!", "Albatross!", "Hole in one!"][rawValue]
+    }
+}
+
+struct ComputerPlayer: Codable {
+    let level: Difficulty
+    let seed: UInt64
+    var x = 0.0
+    var z: Double
+    var strokes = 0
+    var scores: [Int] = []
+    var finished = false
+    var turn = false
+
+    var total: Int { scores.reduce(0, +) }
+
+    func ball(on hole: Hole) -> GolfPoint {
+        GolfPoint(x: x, y: golf_height(hole.code, x, z), z: z)
+    }
+
+    mutating func reset(on hole: Hole) {
+        x = 0
+        z = hole.tee.z
+        strokes = 0
+        finished = false
+        turn = false
+        scores = Array(scores.prefix(hole.index))
+    }
+
+    mutating func record(_ shot: Shot, playerDone: Bool) {
+        x = shot.result.rest.x
+        z = shot.result.rest.z
+        strokes += shot.water ? 2 : 1
+        finished = shot.holed
+        if finished { scores.append(strokes) }
+        turn = playerDone && !finished
+    }
+}
+
 struct Round: Codable {
     static let lengths = [3, 6, 9]
     let world: World
@@ -222,16 +304,31 @@ struct Round: Codable {
     private(set) var strokes = 0
     private(set) var finished = false
     private(set) var wind: Wind
+    // Optional so pre-match saves remain solo rounds.
+    private(set) var opponent: ComputerPlayer?
 
-    init(world: World = .beach, length: Int = 3) {
+    init(world: World = .beach, length: Int = 3, difficulty: Difficulty? = nil) {
         self.world = world
         self.length = length
         z = Hole(world: world).tee.z
         wind = .roll(world)
+        if let difficulty {
+            opponent = ComputerPlayer(level: difficulty, seed: .random(in: 0...UInt64(UInt32.max)), z: z)
+        }
     }
 
     var hole: Hole { Hole(world: world, index: finished ? scores.count - 1 : scores.count) }
-    var complete: Bool { finished && scores.count == length }
+    var computerTurn: Bool { opponent?.turn == true }
+    var holeComplete: Bool { finished && (opponent?.finished ?? true) }
+    var complete: Bool { holeComplete && scores.count == length }
+    var activeBall: GolfPoint {
+        if computerTurn, let opponent { return opponent.ball(on: hole) }
+        return ball
+    }
+    func computerShot() -> Shot? {
+        guard computerTurn, let opponent, !opponent.finished else { return nil }
+        return opponent.level.shot(from: activeBall, hole: hole, wind: wind, strokes: opponent.strokes, seed: opponent.seed)
+    }
     var total: Int { scores.reduce(0,+) }
     // A save may decode but still point outside the course's list of holes.
     var isPlayableSave: Bool {
@@ -240,31 +337,45 @@ struct Round: Codable {
               scores.allSatisfy({ $0 > 0 && $0 < Int.max / 10 }),
               strokes >= 0, strokes < Int.max / 10, (0...10).contains(wind.mph),
               wind.heading.isFinite, x.isFinite, z.isFinite else { return false }
+        if let opponent {
+            guard opponent.scores.count == hole.index + (opponent.finished ? 1 : 0),
+                  opponent.scores.allSatisfy({ $0 > 0 && $0 < Int.max / 10 }),
+                  opponent.strokes >= 0, opponent.strokes < Int.max / 10,
+                  opponent.finished ? (opponent.scores.last == opponent.strokes && !computerTurn) : (!finished || computerTurn),
+                  golf_surface(hole.code, opponent.ball(on: hole)) != GolfWater else { return false }
+        }
         return golf_surface(hole.code, ball) != GolfWater
     }
     var ball: GolfPoint { GolfPoint(x: x, y: golf_height(hole.code,x,z), z: z) }
-    var title: String {
-        if strokes == 1 { return "Hole in one!" }
-        switch strokes - hole.par {
-        case -3: return "Albatross!"
-        case -2: return "Eagle!"
-        case -1: return "Birdie!"
-        case 0: return "Par!"
-        default: return "Hole complete!"
-        }
+    var finish: Finish { Finish(strokes: strokes, par: hole.par) }
+    var title: String { finish.title }
+
+    // A new pool may cover a resting lie from an older release.
+    mutating func recoverLie() {
+        guard !finished, (0..<9).contains(scores.count), z >= -90, z <= hole.tee.z,
+              golf_surface(hole.code, ball) == GolfWater else { return }
+        let axis = golf_axis(hole.code, z)
+        guard abs(x - axis) <= golf_width(hole.code, z) else { return }
+        x = axis
     }
 
     mutating func record(_ shot: Shot) {
+        guard !holeComplete else { return }
+        if computerTurn {
+            opponent?.record(shot, playerDone: finished)
+            return
+        }
         guard !finished else { return }
         x = shot.result.rest.x
         z = shot.result.rest.z
         strokes += shot.water ? 2 : 1
         finished = shot.holed
         if finished { scores.append(strokes) }
+        if opponent?.finished == false { opponent?.turn = true }
     }
 
     mutating func advance() {
-        guard finished, !complete else { return }
+        guard holeComplete, !complete else { return }
         finished = false
         wind = .roll(world)
         restart()
@@ -274,7 +385,9 @@ struct Round: Codable {
         guard !finished else { return }
         strokes = 0
         x = 0
-        z = hole.tee.z
+        let current = hole
+        z = current.tee.z
+        opponent?.reset(on: current)
     }
 
     mutating func resumeBeach(x: Double, z: Double, strokes: Int) {
@@ -297,6 +410,7 @@ struct Tour: Codable {
     static func restore(_ defaults: UserDefaults = .golfProfile) -> Tour {
         if let data = defaults.data(forKey: "tour.v1"), var tour = try? JSONDecoder().decode(Self.self, from: data) {
             tour.unlocked = min(World.allCases.count, max(1, tour.unlocked))
+            tour.round.recoverLie()
             if !tour.round.isPlayableSave || !tour.canPlay(tour.round.world) {
                 // Discard only the invalid round. Keep unlocks and personal bests.
                 tour.round = Round()
@@ -310,6 +424,7 @@ struct Tour: Codable {
             tour.beachBest = old.best
             if !old.finished && old.strokes > 0 {
                 tour.round.resumeBeach(x: old.x, z: old.z, strokes: old.strokes)
+                tour.round.recoverLie()
                 tour.started = tour.round.isPlayableSave
                 if !tour.started { tour.round = Round() }
             }
@@ -324,15 +439,15 @@ struct Tour: Codable {
     func best(_ world: World, _ length: Int) -> Int? { records["\(world.rawValue)-\(length)"] }
 
     @discardableResult
-    mutating func start(_ world: World, length: Int) -> Bool {
+    mutating func start(_ world: World, length: Int, difficulty: Difficulty? = nil) -> Bool {
         guard canPlay(world), Round.lengths.contains(length) else { return false }
-        round = Round(world: world, length: length)
+        round = Round(world: world, length: length, difficulty: difficulty)
         started = true
         return true
     }
 
     mutating func record(_ shot: Shot) {
-        guard started, !round.finished else { return }
+        guard started, !round.holeComplete else { return }
         round.record(shot)
         if round.finished && round.hole.code == 0 {
             beachBest = min(beachBest ?? Int.max, round.strokes)
@@ -348,21 +463,95 @@ struct Tour: Codable {
     mutating func restart() { round.restart() }
 }
 
+// Fit the playable boundaries and the complete reference shot into the space
+// between the HUD and the club panel. A wide iPad presents the tee on the left.
+struct CourseMap {
+    let size: CGSize
+    let shot: Shot
+    let rig: Rig
+    let pointsPerMeter: Double
+    let window: CGRect
+
+    init(hole: Hole, shot: Shot, size: CGSize) {
+        self.shot = shot
+        self.size = size
+        let w = Double(max(1, size.width)), h = Double(max(1, size.height))
+        let across = w > h
+        let top = min(136, h * 0.23)
+        let bottom = min(h < 670 ? 140.0 : 171.0, h * 0.255)
+        let region = CGRect(x: 24, y: top, width: max(1, w - 94), height: max(1, h - top - bottom))
+        window = region
+        var minX = -29.0, maxX = 29.0
+        var minZ = GolfPoint.pin.z - 29, maxZ = hole.tee.z + 29
+        for z in stride(from: GolfPoint.pin.z, through: hole.tee.z, by: 1) {
+            let x = golf_axis(hole.code, z), r = golf_width(hole.code, z) + 5
+            minX = min(minX, x - r)
+            maxX = max(maxX, x + r)
+        }
+        for p in shot.points {
+            minX = min(minX, p.x)
+            maxX = max(maxX, p.x)
+            minZ = min(minZ, p.z)
+            maxZ = max(maxZ, p.z)
+        }
+        let spanX = maxX - minX, spanZ = maxZ - minZ
+        let scale = min(Double(region.width) / (across ? spanZ : spanX),
+                        Double(region.height) / (across ? spanX : spanZ))
+        pointsPerMeter = scale
+        let dx = (w/2 - Double(region.midX)) / scale
+        let dy = (h/2 - Double(region.midY)) / scale
+        let eye = GolfPoint(x: (minX + maxX)/2 + (across ? dy : dx),
+                            y: h / (2 * scale * tan(Rig.halfFOV)),
+                            z: (minZ + maxZ)/2 + (across ? -dx : dy))
+        rig = Rig(eye: eye, heading: across ? -.pi/2 : 0, pitch: .pi/2)
+    }
+
+    func point(_ p: GolfPoint) -> CGPoint {
+        let x = (p.x - rig.eye.x) * pointsPerMeter
+        let z = (p.z - rig.eye.z) * pointsPerMeter
+        return CGPoint(x: Double(size.width)/2 + (rig.heading == 0 ? x : -z),
+                       y: Double(size.height)/2 + (rig.heading == 0 ? z : x))
+    }
+}
+
 // Camera uses world meters. Track a point on screen by its downward angle
 // from the lens. This keeps flight composition consistent on iPhone and iPad.
 struct Rig {
+    static let halfFOV = 28 * Double.pi / 180
+    static let cupRadius = 0.16
+    static let cupToBall = 2.53
     var eye: GolfPoint
     var heading: Double
     var pitch: Double    // radians down from horizontal
 
     static func address(_ p: GolfPoint, yaw: Double = 0) -> Rig {
+        if p.putt {
+            return puttView(p, heading: p.bearing + yaw)
+        }
         let distance = min(5.4, 0.95 + p.toCup * 0.17)
-        let height = distance * (p.putt ? 0.65 : 0.35)
-        return follow(p, angle: p.bearing + yaw, back: distance, up: height, offset: 0.095)
+        return follow(p, angle: p.bearing + yaw, back: distance, up: distance * 0.235, offset: 0.095)
     }
 
-    static func aerial(_ landing: GolfPoint, heading: Double) -> Rig {
-        follow(landing, angle: heading, back: 9, up: 51, offset: 0)
+    private static func puttView(_ p: GolfPoint, heading: Double) -> Rig {
+        let distance = 1.85 + min(1.35, p.toCup * 0.125)
+        return follow(p, angle: heading, back: distance, up: distance * 0.74, offset: 0.19)
+    }
+
+    func depth(_ p: GolfPoint) -> Double {
+        let forward = (p.x-eye.x)*sin(heading) - (p.z-eye.z)*cos(heading)
+        return forward*cos(pitch) + (eye.y-p.y)*sin(pitch)
+    }
+
+    // Correct perspective at the ball center. Keep the cup's actual rim and
+    // capture radius fixed, even as the follow camera approaches a tap-in.
+    func ballRadius(_ p: GolfPoint, putting: Bool) -> Double {
+        let large = min(0.155, max(0.035, eye.distance(to: p) * 0.027))
+        let ratio = Self.cupRadius / Self.cupToBall
+        let corrected = ratio * depth(p) / max(0.5, depth(.pin) + ratio * sin(pitch))
+        let small = min(0.10, max(0.008, corrected))
+        if putting { return small }
+        let amount = max(smooth((p.toCup - 13) / 4), smooth((p.y - 0.2) / 1.4))
+        return small + amount * (large-small)
     }
 
     private static func follow(_ p: GolfPoint, angle: Double, back: Double,
@@ -393,20 +582,30 @@ struct Rig {
             let previous = shot.position(elapsed - 0.23)
             let next = shot.position(elapsed + 0.13)
             let focus = previous.between(next, 0.5).between(ball, 0.35)
-            let chase = follow(focus, angle: heading, back: 9 * scale,
-                               up: 4 * scale + focus.y * 0.22, offset: 0.035)
+            let carry = max(0.1, Double(shot.result.landing) / Double(GolfHz))
+            let progress = unit(shot.simulationTime(elapsed) / carry)
+            let sweep = sin(.pi * progress)
+            let side = shot.error < 0 ? -1.0 : 1.0
+            let chase = follow(focus, angle: heading + side * sweep * 0.23,
+                               back: (9 + 3 * sweep) * scale,
+                               up: 4 * scale + focus.y * 0.22 + 2 * sin(progress * .pi/2) * scale,
+                               offset: 0.035)
             // Move up with the ball at takeoff, then ease into the wider follow shot.
             let launch = follow(ball, angle: initial.heading,
                                 back: start.distance(to: initial.eye), up: initial.eye.y - start.y, offset: 0.095)
-            pose = launch.blend(to: chase, amount: smooth(elapsed / 0.72))
+            let takeoff = initial.blend(to: launch, amount: smooth(elapsed / 0.24))
+            pose = takeoff.blend(to: chase, amount: smooth(elapsed / 0.86))
             if let window = shot.slowWindow {
                 let t = shot.simulationTime(min(elapsed, shot.duration))
                 let zoom = smooth((t - window.lowerBound + 0.45) / 0.58)
                 let close = follow(ball, angle: heading, back: 1.95, up: 1.32, offset: 0.04)
                 pose = pose.blend(to: close, amount: zoom)
             }
+        } else if start.putt && !reduced {
+            let track = puttView(ball, heading: shot.angle)
+            pose = initial.blend(to: track, amount: smooth(elapsed / 0.48))
         } else {
-            // Keep the camera planted on putts and with Reduce Motion. Ease
+            // Keep the camera planted with Reduce Motion. Ease
             // the view around only when a miss would leave a narrow screen.
             let direction = atan2(ball.x - pose.eye.x, pose.eye.z - ball.z)
             let delta = direction - pose.heading
@@ -428,8 +627,9 @@ struct Rig {
         let back = ball.distance(to: pose.eye)
         let up = pose.eye.y - ball.y
         let offset = atan2(up, back) - pose.pitch
+        let endOffset = shot.result.rest.putt ? 0.19 : 0.095
         var orbit = follow(ball, angle: angle, back: back + (ball.distance(to: end.eye)-back)*after,
-                           up: up + (end.eye.y-ball.y-up)*after, offset: offset + (0.095 - offset) * after)
+                           up: up + (end.eye.y-ball.y-up)*after, offset: offset + (endOffset - offset) * after)
         let yaw = pose.heading - heading
         orbit.heading += atan2(sin(yaw), cos(yaw)) * (1 - after)
         return orbit

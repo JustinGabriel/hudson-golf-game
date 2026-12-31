@@ -122,11 +122,104 @@ static void test_replay_and_bounds(void) {
     assert(shoot(tee, 0, 0, 0).count == 1);
 }
 
+static void test_clubs(void) {
+    for (int course = 0; course < 36; ++course) {
+        GolfPoint start = {0, 0, golf_tee_z(course)};
+        int long_tee = golf_par(course) > 3;
+        assert(golf_can_use(course, start, GolfDriver) == long_tee);
+        assert(golf_can_use(course, start, GolfIron));
+        assert(golf_can_use(course, start, GolfWedge));
+        assert(!golf_can_use(course, start, GolfPutter));
+        assert(!golf_can_use(course, start, -1));
+        assert(golf_club(course, start) == (long_tee ? GolfDriver : GolfIron));
+        assert(golf_club_range(course, start, GolfIron) == 116);
+        assert(golf_club_range(course, start, GolfWedge) == 60);
+        assert(golf_max_distance(course, start) == (long_tee ? 174 : 116));
+        assert(!golf_can_use(course, (GolfPoint){0,0,start.z - 1}, GolfDriver));
+
+        for (int club = GolfIron; club <= GolfDriver; club++) {
+            assert(golf_can_use(course, pin, club) == (club == GolfPutter));
+        }
+        ShotResult automatic = golf_shoot(course, start, 0, 200, 0, 0, 0, NULL, 0);
+        ShotResult driver = golf_shoot_club(course, start, GolfDriver, 0, 200, 0, 0, 0, path, GolfCapacity);
+        // A stale selection from the last hole falls back to the new default.
+        assert(automatic.water == driver.water && distance(automatic.rest, driver.rest) == 0);
+        if (long_tee) {
+            assert(!driver.water && driver.landing > 0 && driver.landing < driver.count);
+            assert(distance(start, path[driver.landing]) > 145);
+            assert(fabs(distance(start, driver.rest) - 174) < 0.5);
+            ShotResult iron = golf_shoot_club(course, start, GolfIron, 0, 200, 0, 0, 0, path, GolfCapacity);
+            assert(distance(start, iron.rest) < 117);
+        }
+    }
+    int course = 4; // Hawaii's first par 4
+    GolfPoint start = {0, 0, golf_tee_z(course)};
+    double heights[4] = {0};
+    for (int club = GolfIron; club <= GolfDriver; ++club) {
+        if (club == GolfPutter) continue;
+        ShotResult r = golf_shoot_club(course, start, club, 0, 55, 0, 0, 0, path, GolfCapacity);
+        for (int i = 0; i < r.landing; ++i) heights[club] = fmax(heights[club], path[i].y);
+    }
+    assert(heights[GolfWedge] > heights[GolfIron] && heights[GolfIron] > heights[GolfDriver]);
+
+    // A late release moves progressively farther right of its launch line.
+    ShotResult fade = golf_shoot_club(course, start, GolfDriver, 0, 165, 0.5, 0, 0, path, GolfCapacity);
+    GolfPoint mid = path[fade.landing / 2], land = path[fade.landing];
+    assert(mid.x > 0 && land.x / (start.z - land.z) > mid.x / (start.z - mid.z) + 0.01);
+}
+
+static void test_inland_hazards(void) {
+    for (int course = 0; course < 36; ++course) {
+        int sand = 0, water = 0;
+        int count = golf_hazard_count(course);
+        assert(golf_hazard(course, -1).rx == 0 && golf_hazard(course, count).rx == 0);
+        for (int i = 0; i < count; ++i) {
+            GolfHazard h = golf_hazard(course, i);
+            // The mesh cuts a single ellipse out of each quarter-metre strip.
+            for (int j = 0; j < i; ++j) {
+                GolfHazard prior = golf_hazard(course, j);
+                assert(fabs(prior.z - h.z) > prior.rz + h.rz + 0.25);
+            }
+            GolfPoint p = {h.x, 0, h.z};
+            assert(h.rx > 0 && h.rz > 0 && golf_surface(course, p) == h.surface);
+            if (h.surface == GolfSand) {
+                ++sand;
+                assert(golf_can_use(course, p, GolfWedge) && !golf_can_use(course, p, GolfIron));
+                assert(golf_club_range(course, p, GolfWedge) == 43);
+            } else {
+                ++water;
+                assert(h.surface == GolfWater);
+            }
+            // Trace both sides of the same ellipse used by the renderer.
+            for (int j = 0; j < 64; ++j) {
+                double angle = j * acos(-1.0) / 32;
+                double dx = h.rx * cos(angle), dz = h.rz * sin(angle);
+                GolfPoint inner = {p.x + dx*0.99, 0, p.z + dz*0.99};
+                GolfPoint outer = {p.x + dx*1.01, 0, p.z + dz*1.01};
+                assert(golf_surface(course, inner) == h.surface);
+                assert(golf_surface(course, outer) == GolfFairway);
+                assert(fabs(inner.x - golf_axis(course, inner.z)) > 5 && fabs(inner.x) > 6);
+            }
+        }
+        assert(sand >= 2 && water >= 1);
+    }
+    GolfHazard bunker = golf_hazard(Hawaii, 0), pool = golf_hazard(Hawaii, 2);
+    ShotResult buried = shoot(tee, atan2(bunker.x, -bunker.z), 1.1 * hypot(bunker.x,bunker.z), 0);
+    assert(golf_surface(Hawaii, path[buried.landing]) == GolfSand);
+    assert(golf_surface(Hawaii, buried.rest) == GolfSand);
+    assert(distance(path[buried.landing], buried.rest) < 1.5);
+    ShotResult wet = shoot(tee, atan2(pool.x, -pool.z), hypot(pool.x,pool.z), 0);
+    assert(wet.water && distance(wet.rest, tee) == 0);
+    assert(golf_surface(Hawaii, path[wet.count-1]) == GolfWater);
+}
+
 int main(void) {
     test_birdie();
     test_aim_and_timing();
     test_beach();
     test_replay_and_bounds();
-    puts("Physics passed: birdie, aim and timing, beach, replay and bounds");
+    test_clubs();
+    test_inland_hazards();
+    puts("Physics passed: clubs, curved flight, interior hazards, birdie, timing, beach, replay and bounds");
     return 0;
 }

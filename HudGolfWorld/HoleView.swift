@@ -3,10 +3,18 @@ import UIKit
 
 private func now() -> Double { ProcessInfo.processInfo.systemUptime }
 
-private struct Playback {
+struct Playback {
+    static let windUp = 0.23
     let shot: Shot
     let began: Double
     let replay: Bool
+    var computer = false
+    var speed: Double { computer ? 1.6 : 1 }
+    var duration: Double {
+        let linger = shot.holed && !computer ? 2.35 : shot.endTime - shot.duration
+        return (Self.windUp + shot.duration + linger) / speed
+    }
+    func time(at now: Double) -> Double { (now - began) * speed - Self.windUp }
 }
 
 private enum Touch {
@@ -31,8 +39,15 @@ struct HoleView: View {
     @State private var lastWater = false
     @State private var scouting = false
     @State private var justOpened: World?
+    @State private var selectedClub: Club?
 
     private var round: Round { tour.round }
+    private var club: Club {
+        selectedClub ?? .recommended(at: round.activeBall, hole: round.hole)
+    }
+    private var waitingForComputer: Bool {
+        phase == .active && flight == nil && !paused && round.computerTurn
+    }
 
     private var swing: Swing? {
         if case let .pull(swing) = touch { return swing }
@@ -40,7 +55,7 @@ struct HoleView: View {
     }
 
     private var aerial: Bool {
-        guard !round.ball.putt, swing == nil, flight == nil else { return false }
+        guard !round.ball.putt, !round.computerTurn, !round.finished, swing == nil, flight == nil else { return false }
         if case .aim = touch { return true }
         return scouting
     }
@@ -55,7 +70,7 @@ struct HoleView: View {
                 frame(geo.size, time: now())
             }
         }
-        .background(Color.cyan.ignoresSafeArea())
+        .background(deep.ignoresSafeArea())
         .onChange(of: phase) { _, newPhase in
             if newPhase != .active { touch = nil }
         }
@@ -64,30 +79,55 @@ struct HoleView: View {
         }
         .task(id: flight?.began) {
             guard let flight else { return }
-            let remaining = flight.shot.endTime - (now() - flight.began)
+            let remaining = flight.duration - (now() - flight.began)
             try? await Task.sleep(for: .seconds(max(0, remaining)))
             guard !Task.isCancelled else { return }
             finishPlayback()
         }
+        .task(id: waitingForComputer) {
+            guard waitingForComputer else { return }
+            try? await Task.sleep(for: .milliseconds(930))
+            guard !Task.isCancelled, waitingForComputer, let shot = round.computerShot() else { return }
+            play(shot, computer: true)
+        }
+    }
+
+    private func map(for size: CGSize) -> CourseMap? {
+        guard aerial else { return nil }
+        let preview = Shot(start: round.ball, aim: aim, pull: 1, needle: 0, hole: round.hole,
+                           wind: round.wind, guide: true, club: club)
+        return CourseMap(hole: round.hole, shot: preview, size: size)
     }
 
     private func frame(_ size: CGSize, time: Double) -> some View {
-        let elapsed = time - (flight?.began ?? time)
-        let start = flight?.shot.points.first ?? round.ball
+        let elapsed = flight?.time(at: time) ?? 0
+        let start = flight?.shot.points.first ?? round.activeBall
+        let map = map(for: size)
         return ZStack {
             CourseView(start: start, aim: aim, hole: round.hole, wind: round.wind,
-                       aiming: aerial, pulling: swing != nil, flight: flight?.shot,
+                       club: club, map: map, pull: swing?.amount,
+                       isRival: flight?.computer ?? round.computerTurn, flight: flight?.shot,
                        elapsed: elapsed, reduced: reduced)
                 .id(round.hole.code)
-                .ignoresSafeArea().allowsHitTesting(false)
+                .ignoresSafeArea(.container, edges: map == nil ? .all : [])
+                .frame(width: size.width, height: size.height)
+                .allowsHitTesting(false)
+            if let map { OverheadGuide(map: map, hole: round.hole) }
             if let flight {
                 playback(flight, time: elapsed)
-            } else if round.finished {
+            } else if round.holeComplete {
                 scorecard
             } else if paused {
                 settings
+            } else if round.computerTurn, let opponent = round.opponent {
+                VStack(spacing: 14) {
+                    tag("\(opponent.level.mascot) \(opponent.level.rivalName)’s turn", icon: "figure.golf")
+                    Text("Shot \(opponent.strokes+1) • \(club.name)").font(.headline)
+                        .padding(10).background(deep, in: Capsule())
+                    Spacer()
+                }.padding(.top)
             } else {
-                controls(size, time: time)
+                controls(size, time: time, map: map)
             }
         }
         .frame(width: size.width, height: size.height)
@@ -99,7 +139,7 @@ struct HoleView: View {
             .updating($dragging) { _, state, _ in state = true }
             .onChanged { value in
                 if touch == nil {
-                    if value.startLocation.y < size.height * 0.49 {
+                    if scouting || value.startLocation.y < size.height * 0.49 {
                         touch = .aim(aim)
                     } else {
                         scouting = false
@@ -108,8 +148,11 @@ struct HoleView: View {
                 }
                 switch touch {
                 case .aim(let origin):
-                    aim = origin.moved(horizontal: Double(value.translation.width / size.width),
-                                       vertical: round.ball.putt ? 0 : Double(value.translation.height / size.height))
+                    let horizontal = Double(value.translation.width / max(1, size.width))
+                    let vertical = Double(value.translation.height / max(1, size.height))
+                    let across = size.width > size.height && !round.ball.putt
+                    aim = origin.moved(horizontal: across ? vertical : horizontal,
+                                       vertical: round.ball.putt ? 0 : (across ? -horizontal : vertical))
                 case .pull(var active):
                     active.update(pullAmount(value, size), at: now())
                     touch = .pull(active)
@@ -131,18 +174,32 @@ struct HoleView: View {
     }
 
     private func strike(amount: Double, timing: Double) {
-        guard flight == nil, !paused, !round.finished else { return }
+        guard flight == nil, !paused, !round.finished, !round.computerTurn else { return }
         let shot = Shot(start: round.ball, aim: aim, pull: amount, needle: timing,
-                        hole: round.hole, wind: round.wind)
+                        hole: round.hole, wind: round.wind, club: club)
         scouting = false
         lastWater = false
         highlight = shot.highlight ? shot : nil
-        flight = Playback(shot: shot, began: now(), replay: false)
+        play(shot, computer: false)
+    }
+
+    private func play(_ shot: Shot, computer: Bool) {
+        flight = Playback(shot: shot, began: now(), replay: false, computer: computer)
+        selectedClub = nil
         let previous = tour.unlocked
         tour.record(shot)
         justOpened = previous < tour.unlocked ? tour.next : nil
         tour.save()
-        UIImpactFeedbackGenerator(style: shot.points[0].putt ? .soft : .medium).impactOccurred()
+        if !computer {
+            let style: UIImpactFeedbackGenerator.FeedbackStyle = shot.club == .putter ? .soft : (shot.club == .driver ? .heavy : .medium)
+            let impact = UIImpactFeedbackGenerator(style: style)
+            impact.prepare()
+            let began = flight?.began
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(Playback.windUp))
+                if flight?.began == began { impact.impactOccurred() }
+            }
+        }
     }
 
     private func replay() {
@@ -153,7 +210,7 @@ struct HoleView: View {
     private func finishPlayback() {
         guard let flight else { return }
         self.flight = nil
-        guard !flight.replay else { return }
+        guard !flight.replay, !flight.computer else { return }
         lastWater = flight.shot.water
         aim = Aim()
         if round.finished { UINotificationFeedbackGenerator().notificationOccurred(.success) }
@@ -167,43 +224,56 @@ struct HoleView: View {
         touch = nil
         scouting = false
         highlight = nil
+        selectedClub = nil
         justOpened = nil
     }
 
-    @ViewBuilder private func controls(_ size: CGSize, time: Double) -> some View {
+    @ViewBuilder private func controls(_ size: CGSize, time: Double, map: CourseMap?) -> some View {
         let compact = size.height < 670
         ZStack {
             Color.clear.contentShape(Rectangle())
                 .gesture(gesture(size))
                 .accessibilityElement()
-                .accessibilityLabel("Swing " + round.ball.club(round.hole))
+                .accessibilityLabel("Swing " + club.name)
                 .accessibilityHint("Double tap for a straight shot")
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { strike(amount: 0.8, timing: 0) }
             VStack(spacing: 8) {
                 header
                 HStack(spacing: 8) {
-                    if !round.ball.putt { windGauge }
+                    if !round.ball.putt { windGauge(heading: map?.rig.heading) }
+                    clubSelector
                     Spacer(minLength: 0)
                     if highlight != nil && touch == nil && !aerial {
-                        Button(action: replay) { tag("Replay", icon: "gobackward") }
+                        Button(action: replay) {
+                            Image(systemName: "gobackward").font(.headline.bold()).frame(width: 44, height: 44)
+                                .background(pine, in: Circle()).contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Replay")
                     }
                 }
-                if lastWater && touch == nil {
+                if lastWater && touch == nil && !aerial {
                     tag(round.world.hazard + "  ·  +1 penalty", icon: round.world == .crater ? "flame.fill" : "water.waves")
                 }
                 Spacer()
-                swingPanel(compact: compact).allowsHitTesting(false)
+                if scouting {
+                    PlayButton(title: "Back to ball", icon: "figure.golf") { scouting = false }
+                        .frame(maxWidth: 340).accessibilityIdentifier("map.close")
+                    Text("Ring = first bounce   •   Dots = roll").font(.subheadline.bold())
+                        .padding(8).background(deep, in: Capsule())
+                } else {
+                    swingPanel(compact: compact).allowsHitTesting(false)
+                }
             }
             .padding(.horizontal, 14).padding(.vertical, compact ? 6 : 10)
             .frame(maxWidth: 660)
             if let swing {
-                TimingRail(needle: needle(time), assist: assist, cancelled: swing.amount < Swing.cancelBelow)
-                    .frame(width: min(360, size.width - 42))
-                    .position(x: size.width / 2, y: size.height * 0.40)
+                TimingArc(needle: needle(time), assist: assist, cancelled: swing.amount < Swing.cancelBelow)
+                    .frame(width: min(320, size.width - 42))
+                    .position(x: size.width / 2, y: size.height * 0.385)
                     .allowsHitTesting(false)
             } else {
-                if !aerial {
+                if !aerial && !round.ball.putt {
                     Image(systemName: "chevron.down.2")
                         .font(.system(size: 21, weight: .black))
                         .shadow(color: pine, radius: 2, y: 2)
@@ -214,6 +284,7 @@ struct HoleView: View {
                     if !round.ball.putt {
                         tool(scouting: scouting, icon: scouting ? "figure.golf" : "map.fill",
                              title: scouting ? "Back to ball" : "Look from above") { scouting.toggle() }
+                            .accessibilityIdentifier("game.map")
                     }
                     if aim != Aim() {
                         tool(scouting: false, icon: "scope", title: "Reset aim") { aim = Aim() }
@@ -233,8 +304,8 @@ struct HoleView: View {
         .accessibilityLabel(title)
     }
 
-    private var windGauge: some View {
-        let heading = round.ball.bearing + (aerial ? 0 : aim.turn * 0.7)
+    private func windGauge(heading: Double?) -> some View {
+        let heading = heading ?? (round.ball.bearing + aim.turn * 0.7)
         return HStack(spacing: 8) {
             Image(systemName: "arrow.up").rotationEffect(.radians(round.wind.heading - heading))
                 .font(.headline.bold()).foregroundStyle(deep)
@@ -243,6 +314,36 @@ struct HoleView: View {
         }
         .padding(.leading, 6).padding(.trailing, 13).frame(height: 40)
         .background(pine, in: Capsule()).allowsHitTesting(false)
+    }
+
+    private var clubSelector: some View {
+        let available = [Club.driver, .iron, .wedge, .putter].filter {
+            $0.available(at: round.ball, hole: round.hole)
+        }
+        return Menu {
+            ForEach(available, id: \.rawValue) { choice in
+                Button {
+                    selectedClub = choice
+                    aim.adjustment = 0
+                } label: {
+                    Label(choice.name + " • " + choice.description,
+                          systemImage: choice == club ? "checkmark.circle.fill" : "circle")
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "figure.golf").foregroundStyle(lime)
+                Text(club.name).lineLimit(1).minimumScaleFactor(0.75)
+                if available.count > 1 {
+                    Image(systemName: "chevron.up.chevron.down").font(.caption.bold()).foregroundStyle(lime)
+                }
+            }
+            .font(.subheadline.bold()).padding(.horizontal, 12).frame(height: 44)
+            .background(deep, in: Capsule()).contentShape(Capsule())
+        }
+        .disabled(available.count <= 1 || touch != nil)
+        .accessibilityLabel("Club, " + club.name)
+        .accessibilityIdentifier("game.club")
     }
 
     private var header: some View {
@@ -282,12 +383,22 @@ struct HoleView: View {
         }
     }
 
+    private var lieName: String {
+        if round.ball.putt { return "Green" }
+        if golf_surface(round.hole.code, round.ball) == GolfSand { return "Bunker" }
+        return round.ball.distance(to: round.hole.tee) < 0.01 ? "Tee" : "Fairway"
+    }
+
     private func swingPanel(compact: Bool) -> some View {
         VStack(spacing: compact ? 7 : 11) {
             HStack {
                 Label(yards(round.ball.toCup), systemImage: "flag.fill").foregroundStyle(lime)
                 Spacer()
-                Text(round.ball.club(round.hole))
+                if let rival = round.opponent {
+                    Text("You \(round.strokes)  •  \(rival.level.mascot) \(rival.strokes)")
+                } else {
+                    Text(lieName).font(.subheadline.bold())
+                }
             }
             .font(.system(size: 16, weight: .heavy))
             if let swing {
@@ -337,32 +448,56 @@ struct HoleView: View {
 
     private func playback(_ play: Playback, time: Double) -> some View {
         let shot = play.shot
-        let slow = shot.slowWindow?.contains(shot.simulationTime(time)) == true
-        return VStack {
-            if play.replay {
-                tag("Instant replay", icon: "gobackward").foregroundStyle(gold)
+        return ZStack {
+            VStack(spacing: 10) {
+                if play.replay {
+                    tag("Instant replay", icon: "gobackward").foregroundStyle(gold)
+                } else if play.computer, let rival = round.opponent {
+                    tag("\(rival.level.mascot) \(rival.level.rivalName)  •  \(shot.club.name)", icon: "figure.golf")
+                }
+                feedback(play, time: time)
+                Spacer()
+                Button(action: finishPlayback) {
+                    tag("Skip", icon: "forward.end.fill").contentShape(Capsule())
+                }.accessibilityIdentifier("shot.skip")
             }
-            if time >= shot.duration, shot.water {
-                tag(round.world == .crater ? "Lava!" : "Splash!", icon: round.world.symbol)
-            } else if time >= shot.duration, shot.holed {
-                tag(round.title, icon: "flag.fill").foregroundStyle(lime)
-            } else if slow {
-                tag("Slow motion", icon: "slowmo").foregroundStyle(gold)
-            } else if time >= shot.duration, shot.lipOut {
-                tag("Lipped out!", icon: "arrow.turn.up.right")
-            } else if time >= shot.duration, shot.slowWindow != nil {
-                tag("So close!", icon: "scope")
-            } else if time < 1 && shot.error == 0 {
-                tag("Perfect timing!", icon: "sparkles").foregroundStyle(lime)
-            } else {
-                tag(yards(shot.position(time).toCup) + " to go", icon: "flag.fill")
-            }
-            Spacer()
-            Button(action: finishPlayback) {
-                tag("Skip", icon: "forward.end.fill")
+            .padding(.vertical, 18)
+            if !play.computer && shot.holed && time >= shot.duration {
+                FinishBurst(result: round.finish, time: time - shot.duration, reduced: reduced)
             }
         }
-        .padding(.vertical, 18)
+    }
+
+    @ViewBuilder private func feedback(_ play: Playback, time: Double) -> some View {
+        let shot = play.shot
+        if time >= shot.duration {
+            if shot.water {
+                tag(round.world.hazard + "  •  +1 penalty", icon: round.world.symbol)
+            } else if shot.holed {
+                if play.computer, let rival = round.opponent {
+                    tag(Finish(strokes: rival.strokes, par: round.hole.par).title, icon: "flag.fill").foregroundStyle(gold)
+                }
+            } else if shot.lipOut {
+                tag("Lipped out!", icon: "arrow.turn.up.right")
+            } else if shot.slowWindow != nil {
+                tag("So close!", icon: "scope")
+            } else if golf_surface(round.hole.code, shot.result.rest) == GolfSand {
+                tag("Bunker", icon: "sun.dust.fill")
+            } else {
+                tag(yards(shot.result.rest.toCup) + " to go", icon: "flag.fill")
+            }
+        } else if shot.slowWindow?.contains(shot.simulationTime(time)) == true {
+            tag("Slow motion", icon: "slowmo").foregroundStyle(gold)
+        } else if time >= 0 && time < 1.05 && !play.computer {
+            let perfect = shot.error == 0
+            let title = perfect ? "Perfect strike!" : (shot.error < 0 ? "Left" : "Right")
+            let icon = perfect ? "sparkles" : (shot.error < 0 ? "arrow.up.left" : "arrow.up.right")
+            tag(title, icon: icon)
+                .foregroundStyle(perfect ? lime : gold)
+                .scaleEffect(reduced ? 1 : 1 + 0.18 * sin(.pi * unit(time / 0.32)))
+        } else if time >= 0 {
+            tag(yards(shot.position(time).toCup) + " to go", icon: "flag.fill")
+        }
     }
 
     private var settings: some View {
@@ -372,11 +507,13 @@ struct HoleView: View {
                 .multilineTextAlignment(.center).font(.subheadline)
             SettingsOptions()
             PlayButton(title: "Resume", icon: "play.fill") { paused = false }
-            Button {
-                tour.restart()
-                resetControls()
-            } label: {
-                Text("Restart hole").font(.headline).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+            if !round.finished {
+                Button {
+                    tour.restart()
+                    resetControls()
+                } label: {
+                    Text("Restart hole").font(.headline).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
+                }
             }
             exitButton
         }
@@ -387,6 +524,25 @@ struct HoleView: View {
             Text("Save & exit").font(.headline).frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
         }
         .accessibilityIdentifier("game.exit")
+    }
+
+    private func matchSummary(_ rival: ComputerPlayer) -> some View {
+        let you = round.complete ? round.total : round.strokes
+        let them = round.complete ? rival.total : rival.strokes
+        let stage = round.complete ? "round" : "hole"
+        let verdict = you == them ? "Tied \(stage)!" :
+            (you < them ? "You win the \(stage)!" : "\(rival.level.rivalName) wins the \(stage)")
+        return VStack(spacing: 5) {
+            HStack {
+                Text("You  \(you)")
+                Spacer()
+                Text("\(rival.level.mascot) \(rival.level.rivalName)  \(them)").foregroundStyle(gold)
+            }.font(.headline.bold())
+            Text(verdict).font(.title3.bold()).foregroundStyle(lime)
+            if !round.complete {
+                Text("Round so far  •  You \(round.total)   \(rival.level.rivalName) \(rival.total)").font(.subheadline.bold())
+            }
+        }
     }
 
     private var scorecard: some View {
@@ -409,10 +565,17 @@ struct HoleView: View {
                     VStack(spacing: 5) {
                         Text("\(i + 1)").font(.caption.bold()).foregroundStyle(lime)
                         Text(i < round.scores.count ? String(round.scores[i]) : "–").font(.headline.bold())
+                        if let rival = round.opponent {
+                            Text(i < rival.scores.count ? String(rival.scores[i]) : "–")
+                                .font(.headline.bold()).foregroundStyle(gold)
+                        }
                     }
                     .padding(.vertical, 6).frame(maxWidth: .infinity)
                     .background(deep, in: RoundedRectangle(cornerRadius: 8))
                 }
+            }
+            if let rival = round.opponent {
+                matchSummary(rival)
             }
             if round.complete, let best = tour.best(round.world, round.length) {
                 Text("Total \(round.total)   ·   Par \(round.length * 4)   ·   Best \(best)")
@@ -429,7 +592,7 @@ struct HoleView: View {
                 PlayButton(title: "Main menu", icon: "house.fill", action: onExit)
                 Button("Play this round again") {
                     let old = round
-                    tour.start(old.world, length: old.length)
+                    tour.start(old.world, length: old.length, difficulty: old.opponent?.level)
                     resetControls()
                 }.font(.headline).frame(minHeight: 44)
             } else {
@@ -481,31 +644,5 @@ private struct Golfer: View {
             .offset(x: striped ? -width : 0)
             .frame(width: width, height: height, alignment: .leading)
             .clipped().allowsHitTesting(false).accessibilityHidden(true)
-    }
-}
-
-private struct TimingRail: View {
-    let needle: Double
-    let assist: Bool
-    let cancelled: Bool
-
-    var body: some View {
-        VStack(spacing: 10) {
-            Text(cancelled ? "Pull down" : (assist ? "Release to hit" : "Release in green"))
-                .font(.headline.bold())
-            GeometryReader { geo in
-                ZStack {
-                    Capsule().fill(.orange)
-                    Rectangle().fill(gold).frame(width: geo.size.width * 0.66)
-                    Rectangle().fill(lime).frame(width: geo.size.width * CGFloat(Swing.sweetSpot))
-                    Image(systemName: "scope").font(.system(size: 14, weight: .black)).foregroundStyle(deep)
-                    Capsule().fill(.white).frame(width: 7, height: 32)
-                        .shadow(color: .black.opacity(0.6), radius: 2)
-                        .offset(x: (geo.size.width - 7) * 0.5 * CGFloat(needle))
-                }.frame(height: 20)
-            }.frame(height: 24)
-        }
-        .padding(16)
-        .background(deep.opacity(0.94), in: RoundedRectangle(cornerRadius: 22))
     }
 }
